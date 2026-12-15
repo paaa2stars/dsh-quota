@@ -178,15 +178,42 @@ const CSS_TEXT = `
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px 4px 5px;
+  padding: 5px 10px 5px 6px;
   border-radius: var(--dsw-radius-md, 8px);
   background: var(--dsw-alias-bg-module-platform, rgba(128, 128, 128, 0.05));
   border: 1px solid var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.14));
-  min-width: 0;
+  flex: 0 0 auto;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.dsh-mq-win-chip-selectable {
+  cursor: pointer;
+  user-select: none;
+  padding: 5px 10px 5px 8px;
+  transition: opacity 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.dsh-mq-win-chip-selectable:hover {
+  border-color: var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.35));
+}
+
+.dsh-mq-win-chip-selectable[data-checked="false"] {
+  opacity: 0.45;
+  background: transparent;
+}
+
+.dsh-mq-win-check {
+  width: 14px;
+  height: 14px;
+  margin: 0 1px 0 0;
+  accent-color: var(--dsw-alias-button-primary-fill, #2563eb);
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 .dsh-mq-win-chip-text {
-  padding: 5px 8px;
+  padding: 5px 10px;
   gap: 6px;
 }
 
@@ -207,13 +234,15 @@ const CSS_TEXT = `
 .dsh-mq-win-tag {
   font-size: 11px;
   color: var(--dsw-alias-label-secondary, #888);
+  white-space: nowrap;
 }
 
 .dsh-mq-win-tag-strong {
   font-size: 11.5px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.25;
   color: var(--dsw-alias-label-primary, inherit);
+  white-space: nowrap;
 }
 
 .dsh-mq-win-val {
@@ -897,6 +926,10 @@ const CSS_TEXT = `
   gap: 8px 14px;
   margin-top: 8px;
   padding-left: 22px;
+}
+
+.dsh-mq-status-err {
+  color: var(--dsw-alias-state-error-primary, #dc2626);
 }
 
 .dsh-mq-error-text {

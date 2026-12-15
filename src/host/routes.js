@@ -107,7 +107,8 @@ export function createApiHandler(ctx, manager, store) {
       // POST /config — update general settings or toggle/configure providers
       if (method === 'POST' && subpath === '/config') {
         const body = await readJsonBody(req);
-        const newlyEnabled = [];
+        const toRefresh = [];
+        const disabledIds = [];
 
         await store.update((draft) => {
           draft.initialized = true;
@@ -155,21 +156,47 @@ export function createApiHandler(ctx, manager, store) {
               const prev = draft.providers[id] || { enabled: false };
               const nextEnabled =
                 typeof patch.enabled === 'boolean' ? patch.enabled : Boolean(prev.enabled);
-              if (nextEnabled && !prev.enabled) newlyEnabled.push(id);
+              const nextBaseUrl =
+                typeof patch.baseUrl === 'string'
+                  ? patch.baseUrl.trim().replace(/\/+$/, '')
+                  : prev.baseUrl || '';
+              const baseUrlChanged = typeof patch.baseUrl === 'string' && nextBaseUrl !== (prev.baseUrl || '');
+
+              if (nextEnabled && (!prev.enabled || baseUrlChanged)) {
+                toRefresh.push(id);
+              } else if (!nextEnabled && prev.enabled) {
+                disabledIds.push(id);
+              }
+
               draft.providers[id] = {
                 ...prev,
                 enabled: nextEnabled,
-                ...(typeof patch.baseUrl === 'string'
-                  ? { baseUrl: patch.baseUrl.trim().replace(/\/+$/, '') }
-                  : {}),
+                ...(typeof patch.baseUrl === 'string' ? { baseUrl: nextBaseUrl } : {}),
               };
             }
           }
         });
 
+        for (const id of disabledIds) {
+          manager.snapshots.delete(id);
+        }
+
         manager.resetPeriodicTimer();
-        if (newlyEnabled.length > 0) {
-          await manager.refreshEnabled({ sourceIds: newlyEnabled, force: false, reason: 'config' });
+        if (toRefresh.length > 0) {
+          // Wait briefly so fast sources return populated items immediately,
+          // while slow sources finish in the background and push via SSE.
+          const refreshJob = manager
+            .refreshEnabled({ sourceIds: toRefresh, force: true, reason: 'config' })
+            .catch(() => {});
+          let budgetTimer = null;
+          await Promise.race([
+            refreshJob,
+            new Promise((resolve) => {
+              budgetTimer = setTimeout(resolve, 2000);
+              budgetTimer.unref?.();
+            }),
+          ]);
+          if (budgetTimer) clearTimeout(budgetTimer);
         }
         const state = await manager.buildStatePayload();
         manager.broadcast({ type: 'config', config: state.config });
@@ -192,8 +219,14 @@ export function createApiHandler(ctx, manager, store) {
             draft.providers[providerId] = { ...(draft.providers[providerId] || {}), enabled: true };
           });
           await manager.refreshOne(providerId, { force: true, reason: 'credential' });
+        } else {
+          manager.snapshots.delete(providerId);
+          if (store.getSnapshot().providers?.[providerId]?.enabled) {
+            await manager.refreshOne(providerId, { force: true, reason: 'credential' });
+          }
         }
         const state = await manager.buildStatePayload();
+        manager.broadcast({ type: 'config', config: state.config });
         return sendJson(res, 200, { ok: true, ...state });
       }
 

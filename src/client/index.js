@@ -32,6 +32,8 @@ export function createClientPlugin(React, ReactDOM) {
       const SettingsPage = createSettingsPanelComponent(React, store);
 
       ctx.inject(['slots'], (scope) => {
+        store.setSlots(scope.slots);
+
         // 1. Bottom-right collapsible card (active when placement === 'corner')
         scope.slots.inject('shell.overlay', () =>
           scope.slots.register(

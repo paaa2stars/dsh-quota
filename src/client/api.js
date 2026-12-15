@@ -64,17 +64,28 @@ export function displayNameOfItem(item, itemAliases, compact = false) {
 /**
  * Jump directly to DSH's native Settings modal -> "模型余量" section using
  * `sidebar.settings`'s official shellStore (`actions.openSection('model-quota')`).
+ * Note: SlotCore attaches `store` directly on `entry.store` (not `entry.options.store`).
  */
-export function openModelQuotaSettings(ctx) {
+export function openModelQuotaSettings(ctx, slotsOverride = null) {
   try {
-    const slots = ctx?.get?.('slots') ?? ctx?.slots;
-    const entries = slots?.entries?.('sidebar.settings') || [];
+    const slots = slotsOverride ?? ctx?.get?.('slots') ?? ctx?.slots;
+    const entries =
+      (typeof slots?.entriesOfSlot === 'function' ? slots.entriesOfSlot('sidebar.settings') : null) ||
+      (typeof slots?.entries === 'function' ? slots.entries('sidebar.settings') : null) ||
+      [];
     for (const entry of entries) {
-      const s = entry?.options?.store;
+      const s = entry?.store ?? entry?.options?.store;
       if (s && typeof s.create === 'function') {
         const instance = s.create();
         if (typeof instance?.actions?.openSection === 'function') {
           instance.actions.openSection('model-quota');
+          return true;
+        }
+        if (typeof instance?.actions?.open === 'function') {
+          instance.actions.open();
+          if (typeof instance?.actions?.select === 'function') {
+            instance.actions.select('model-quota');
+          }
           return true;
         }
       }
@@ -122,12 +133,12 @@ export function shortWindowTag(win) {
   const id = String(win?.id || '').toLowerCase();
   const label = String(win?.label || '').trim();
   const lower = label.toLowerCase();
-  if (id === '5h' || /5\s*h|5\s*小时/i.test(lower)) return '5h';
-  if (id === '7d' || /7\s*d|7\s*天|week|周/i.test(lower)) return '周';
-  if (id === 'monthly' || /month|月/i.test(lower)) return '月';
-  if (id === 'balance' || /余额|balance/i.test(lower)) return '余额';
-  if (id === 'credits' || /credit|积分/i.test(lower)) return '积分';
-  return label.length <= 4 ? label : label.slice(0, 4);
+  if (id === '5h' || /^5\s*(h|hr|hrs|hour|hours|小时)$/i.test(lower)) return '5h';
+  if (id === '7d' || /^(7\s*(d|day|days|天)|weekly|week|周|周额度)$/i.test(lower)) return '周';
+  if (id === 'monthly' || /^(monthly|month|月|月额度)$/i.test(lower)) return '月';
+  if (id === 'balance' || /^(余额|balance)$/i.test(lower)) return '余额';
+  if (id === 'credits' || /^(credit|credits|积分)$/i.test(lower)) return '积分';
+  return label || id;
 }
 
 export function healthLevelOfWindow(win) {
@@ -248,6 +259,7 @@ export function createQuotaClientStore(ctx) {
 
   const listeners = new Set();
   const triggeredClientRefresh = new Map();
+  let slotsRef = null;
   let eventSource = null;
   let reconnectTimer = null;
   let disposed = false;
@@ -354,14 +366,75 @@ export function createQuotaClientStore(ctx) {
 
   async function updateConfig(patch) {
     const prevConfig = state.config;
+    const prevProviders = state.providers;
+    const prevSources = state.sources;
+    const prevRefreshing = state.refreshingIds;
+
     const mergedAliases =
       patch.itemAliases && typeof patch.itemAliases === 'object'
         ? { ...(prevConfig.itemAliases || {}), ...patch.itemAliases }
         : prevConfig.itemAliases;
+
+    const mergedProviderCfg =
+      patch.providers && typeof patch.providers === 'object'
+        ? (() => {
+            const next = { ...(prevConfig.providers || {}) };
+            for (const [id, pPatch] of Object.entries(patch.providers)) {
+              if (!pPatch || typeof pPatch !== 'object') continue;
+              next[id] = { ...(next[id] || {}), ...pPatch };
+            }
+            return next;
+          })()
+        : prevConfig.providers;
+
+    let nextProviders = prevProviders;
+    let nextSources = prevSources;
+    let nextRefreshing = prevRefreshing;
+
+    if (patch.providers && typeof patch.providers === 'object') {
+      const enabledNow = new Set(
+        Object.entries(mergedProviderCfg || {})
+          .filter(([, entry]) => entry?.enabled === true)
+          .map(([id]) => id),
+      );
+      nextProviders = (prevProviders || []).map((p) => {
+        const pPatch = patch.providers[p.id];
+        if (!pPatch || typeof pPatch !== 'object') return p;
+        return {
+          ...p,
+          ...(typeof pPatch.enabled === 'boolean' ? { enabled: pPatch.enabled } : {}),
+          ...(typeof pPatch.baseUrl === 'string' ? { baseUrl: pPatch.baseUrl } : {}),
+        };
+      });
+      nextSources = (prevSources || []).filter((s) => enabledNow.has(s.sourceId));
+      const existingIds = new Set(nextSources.map((s) => s.sourceId));
+      const newlyEnabled = [];
+      for (const [id, pPatch] of Object.entries(patch.providers)) {
+        if (pPatch && pPatch.enabled === true && !existingIds.has(id)) {
+          const meta = (prevProviders || []).find((p) => p.id === id);
+          nextSources.push({
+            sourceId: id,
+            label: meta?.label || id,
+            status: 'loading',
+            message: '',
+            fetchedAt: 0,
+            items: [],
+          });
+          newlyEnabled.push(id);
+        }
+      }
+      if (newlyEnabled.length > 0) {
+        nextRefreshing = [...new Set([...(prevRefreshing || []), ...newlyEnabled])];
+      }
+    }
+
     setState({
       saving: true,
       error: null,
-      config: { ...prevConfig, ...patch, itemAliases: mergedAliases },
+      config: { ...prevConfig, ...patch, itemAliases: mergedAliases, providers: mergedProviderCfg },
+      providers: nextProviders,
+      sources: nextSources,
+      refreshingIds: nextRefreshing,
     });
     try {
       const res = await apiRequest('config', {
@@ -375,6 +448,9 @@ export function createQuotaClientStore(ctx) {
       setState({
         saving: false,
         config: prevConfig,
+        providers: prevProviders,
+        sources: prevSources,
+        refreshingIds: prevRefreshing,
         error: err instanceof Error ? err.message : String(err),
       });
       throw err;
@@ -419,15 +495,31 @@ export function createQuotaClientStore(ctx) {
             });
           } else if (msg.type === 'updated' && msg.snapshot) {
             maybeTriggerClientHelper(msg.snapshot);
-            const nextSources = state.sources.some((s) => s.sourceId === msg.sourceId)
-              ? state.sources.map((s) => (s.sourceId === msg.sourceId ? msg.snapshot : s))
-              : [...state.sources, msg.snapshot];
-            setState({
-              sources: nextSources,
-              refreshingIds: Array.isArray(msg.refreshingIds) ? msg.refreshingIds : [],
-            });
+            const isEnabled = state.config?.providers?.[msg.sourceId]?.enabled === true;
+            if (isEnabled) {
+              const nextSources = state.sources.some((s) => s.sourceId === msg.sourceId)
+                ? state.sources.map((s) => (s.sourceId === msg.sourceId ? msg.snapshot : s))
+                : [...state.sources, msg.snapshot];
+              setState({
+                sources: nextSources,
+                refreshingIds: Array.isArray(msg.refreshingIds) ? msg.refreshingIds : [],
+              });
+            } else {
+              setState({
+                sources: state.sources.filter((s) => s.sourceId !== msg.sourceId),
+                refreshingIds: Array.isArray(msg.refreshingIds) ? msg.refreshingIds : [],
+              });
+            }
           } else if (msg.type === 'config' && msg.config) {
-            setState({ config: msg.config });
+            const enabledSet = new Set(
+              Object.entries(msg.config.providers || {})
+                .filter(([, entry]) => entry?.enabled === true)
+                .map(([id]) => id),
+            );
+            setState({
+              config: msg.config,
+              sources: state.sources.filter((s) => enabledSet.has(s.sourceId)),
+            });
             load(true).catch(() => {});
           }
         } catch {
@@ -477,7 +569,10 @@ export function createQuotaClientStore(ctx) {
     refresh,
     updateConfig,
     saveCredential,
-    openSettings: () => openModelQuotaSettings(ctx),
+    setSlots(slots) {
+      slotsRef = slots || null;
+    },
+    openSettings: () => openModelQuotaSettings(ctx, slotsRef),
     dispose,
   };
 }

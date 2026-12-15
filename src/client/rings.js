@@ -168,9 +168,12 @@ export function RingGauge(React, { percent, level, size = 28, strokeWidth = 2.6,
 
 /**
  * Render the row of window chips (each with centered-number SVG ring + window tag + reset countdown).
- * Reused in quota cards AND inside the Settings page live preview.
+ * Reused in quota cards AND inside the Settings page live 1-to-1 selectable preview.
  */
-export function renderWindowChips(React, { windows, displayMode, nowMs, compact }) {
+export function renderWindowChips(
+  React,
+  { windows, displayMode, nowMs, compact, selectable = null },
+) {
   const h = React.createElement;
   return h(
     'div',
@@ -189,10 +192,31 @@ export function renderWindowChips(React, { windows, displayMode, nowMs, compact 
         .filter(Boolean)
         .join(' · ');
 
+      const isChecked = selectable ? Boolean(selectable.isChecked(win)) : true;
+      const checkboxNode = selectable
+        ? h('input', {
+            type: 'checkbox',
+            className: 'dsh-mq-win-check',
+            checked: isChecked,
+            disabled: Boolean(selectable.disabled),
+            onChange: (e) => selectable.onToggle(win, e.target.checked),
+          })
+        : null;
+
+      const Tag = selectable ? 'label' : 'div';
+      const baseClass = pct === null ? 'dsh-mq-win-chip dsh-mq-win-chip-text' : 'dsh-mq-win-chip';
+      const chipProps = {
+        key: win.id,
+        className: selectable ? `${baseClass} dsh-mq-win-chip-selectable` : baseClass,
+        title: tooltip,
+        ...(selectable ? { 'data-checked': isChecked ? 'true' : 'false' } : {}),
+      };
+
       if (pct === null) {
         return h(
-          'div',
-          { key: win.id, className: 'dsh-mq-win-chip dsh-mq-win-chip-text', title: tooltip },
+          Tag,
+          chipProps,
+          checkboxNode,
           h('span', { className: 'dsh-mq-win-tag' }, win.label || tag),
           h('span', { className: 'dsh-mq-win-val' }, win.text || '—'),
         );
@@ -202,8 +226,9 @@ export function renderWindowChips(React, { windows, displayMode, nowMs, compact 
       const subText = resetLabel || win.text || '';
 
       return h(
-        'div',
-        { key: win.id, className: 'dsh-mq-win-chip', title: tooltip },
+        Tag,
+        chipProps,
+        checkboxNode,
         RingGauge(React, {
           percent: pct,
           level,

@@ -9,11 +9,10 @@
 
 import {
   displayNameOfItem,
-  shortWindowTag,
   sourceBadgeOf,
   windowKeyOf,
 } from './api.js';
-import { renderWindowChips } from './rings.js';
+import { RefreshIcon, renderWindowChips } from './rings.js';
 
 const INTERVAL_OPTIONS = [
   { value: '0', label: '仅会话结束 / 手动' },
@@ -71,15 +70,28 @@ export function createSettingsPanelComponent(React, store) {
     const hiddenItems = new Set(cfg.hiddenItemIds || []);
     const hiddenWindows = new Set(cfg.hiddenWindowKeys || []);
     const aliases = cfg.itemAliases || {};
+    const refreshingSet = new Set(snap.refreshingIds || []);
 
     const rawItems = [];
+    const emptySources = [];
     for (const src of snap.sources || []) {
       const sourceBadge = sourceBadgeOf(src.sourceId, src.label);
-      for (const item of src.items || []) {
-        rawItems.push({
+      if (Array.isArray(src.items) && src.items.length > 0) {
+        for (const item of src.items) {
+          rawItems.push({
+            sourceId: src.sourceId,
+            sourceBadge,
+            item,
+          });
+        }
+      } else {
+        emptySources.push({
           sourceId: src.sourceId,
+          label: src.label || src.sourceId,
           sourceBadge,
-          item,
+          status: src.status || 'loading',
+          message: src.message || '',
+          isRefreshing: refreshingSet.has(src.sourceId) || src.status === 'loading',
         });
       }
     }
@@ -267,123 +279,149 @@ export function createSettingsPanelComponent(React, store) {
         h(
           'div',
           { className: 'dsh-mq-card' },
-          rawItems.length === 0
-            ? h('div', { className: 'dsh-mq-empty-row' }, '尚未拉取到余量项，请在下方启用对应数据源。')
-            : rawItems.map(({ sourceBadge, item }, idx) => {
-                const visible = !hiddenItems.has(item.id);
-                const windows = item.windows || [];
-                const visibleWindows = windows.filter((w) => !hiddenWindows.has(windowKeyOf(item.id, w.id)));
-                const shownName = displayNameOfItem(item, aliases, false);
-                const hasAlias = Boolean(aliases[item.id]);
-                const aliasValue = item.id in aliasDrafts ? aliasDrafts[item.id] : aliases[item.id] || '';
+          rawItems.length === 0 && emptySources.length === 0
+            ? h('div', { className: 'dsh-mq-empty-row' }, '尚未启用任何数据源，请在下方启用对应渠道。')
+            : [
+                ...rawItems.map(({ sourceBadge, item }, idx) => {
+                  const visible = !hiddenItems.has(item.id);
+                  const windows = item.windows || [];
+                  const shownName = displayNameOfItem(item, aliases, false);
+                  const hasAlias = Boolean(aliases[item.id]);
+                  const aliasValue = item.id in aliasDrafts ? aliasDrafts[item.id] : aliases[item.id] || '';
 
-                return h(
-                  'div',
-                  { key: item.id, className: 'dsh-mq-item-row' },
+                  return h(
+                    'div',
+                    { key: item.id, className: 'dsh-mq-item-row' },
+                    h(
+                      'div',
+                      { className: 'dsh-mq-row' },
+                      h(
+                        'label',
+                        { className: 'dsh-mq-toggle' },
+                        h('input', {
+                          type: 'checkbox',
+                          checked: visible,
+                          disabled: snap.saving,
+                          onChange: (e) => toggleItemVisibility(item.id, e.target.checked),
+                        }),
+                        h('span', { style: { fontWeight: 500 } }, shownName),
+                        h('span', { className: 'dsh-mq-pill' }, sourceBadge),
+                        hasAlias
+                          ? h(
+                              'span',
+                              { className: 'dsh-mq-prov-desc', style: { margin: 0 } },
+                              `(${item.groupLabel || item.shortLabel})`,
+                            )
+                          : null,
+                      ),
+                      h(
+                        'div',
+                        { style: { display: 'inline-flex', alignItems: 'center', gap: '4px' } },
+                        h('input', {
+                          type: 'text',
+                          className: 'dsh-mq-alias-input',
+                          placeholder: '自定义别名',
+                          maxLength: 60,
+                          value: aliasValue,
+                          title: '设置别名（回车或失焦保存，留空恢复默认名）',
+                          onChange: (e) =>
+                            setAliasDrafts((prev) => ({ ...prev, [item.id]: e.target.value })),
+                          onBlur: () => commitAlias(item.id),
+                          onKeyDown: (e) => {
+                            if (e.key === 'Enter') {
+                              e.currentTarget.blur();
+                            }
+                          },
+                        }),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dsh-mq-icon-btn',
+                            title: '上移',
+                            disabled: idx === 0 || snap.saving,
+                            onClick: () => moveItem(idx, -1),
+                          },
+                          '↑',
+                        ),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dsh-mq-icon-btn',
+                            title: '下移',
+                            disabled: idx === rawItems.length - 1 || snap.saving,
+                            onClick: () => moveItem(idx, 1),
+                          },
+                          '↓',
+                        ),
+                      ),
+                    ),
+
+                    // Unified 1-to-1 selectable window preview chips (each chip owns its own checkbox)
+                    visible && windows.length > 0
+                      ? h(
+                          'div',
+                          { className: 'dsh-mq-preview-box' },
+                          renderWindowChips(React, {
+                            windows,
+                            displayMode,
+                            nowMs,
+                            compact: true,
+                            selectable: {
+                              disabled: snap.saving,
+                              isChecked: (win) => !hiddenWindows.has(windowKeyOf(item.id, win.id)),
+                              onToggle: (win, checked) => toggleWindowVisibility(item.id, win.id, checked),
+                            },
+                          }),
+                        )
+                      : null,
+                  );
+                }),
+                ...emptySources.map((src) =>
                   h(
                     'div',
-                    { className: 'dsh-mq-row' },
+                    { key: `empty:${src.sourceId}`, className: 'dsh-mq-item-row' },
                     h(
-                      'label',
-                      { className: 'dsh-mq-toggle' },
-                      h('input', {
-                        type: 'checkbox',
-                        checked: visible,
-                        disabled: snap.saving,
-                        onChange: (e) => toggleItemVisibility(item.id, e.target.checked),
-                      }),
-                      h('span', { style: { fontWeight: 500 } }, shownName),
-                      h('span', { className: 'dsh-mq-pill' }, sourceBadge),
-                      hasAlias
+                      'div',
+                      { className: 'dsh-mq-row' },
+                      h(
+                        'div',
+                        { className: 'dsh-mq-row-meta' },
+                        h(
+                          'div',
+                          { className: 'dsh-mq-row-title' },
+                          h('span', null, src.label),
+                          h('span', { className: 'dsh-mq-pill' }, src.sourceBadge),
+                          src.isRefreshing ? h('span', { className: 'dsh-mq-dot-live' }) : null,
+                        ),
+                        h(
+                          'div',
+                          {
+                            className:
+                              src.status === 'error' ? 'dsh-mq-prov-desc dsh-mq-status-err' : 'dsh-mq-prov-desc',
+                          },
+                          src.isRefreshing
+                            ? '正在拉取余量数据…'
+                            : src.message || (src.status === 'unconfigured' ? '尚未配置凭据，请在下方配置' : '暂无可展示余量项'),
+                        ),
+                      ),
+                      !src.isRefreshing
                         ? h(
-                            'span',
-                            { className: 'dsh-mq-prov-desc', style: { margin: 0 } },
-                            `(${item.groupLabel || item.shortLabel})`,
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'dsh-mq-icon-btn',
+                              title: '重试拉取',
+                              onClick: () => store.refresh([src.sourceId], true).catch(() => {}),
+                            },
+                            RefreshIcon(React, false, 12.5),
                           )
                         : null,
                     ),
-                    h(
-                      'div',
-                      { style: { display: 'inline-flex', alignItems: 'center', gap: '4px' } },
-                      h('input', {
-                        type: 'text',
-                        className: 'dsh-mq-alias-input',
-                        placeholder: '自定义别名',
-                        maxLength: 60,
-                        value: aliasValue,
-                        title: '设置别名（回车或失焦保存，留空恢复默认名）',
-                        onChange: (e) =>
-                          setAliasDrafts((prev) => ({ ...prev, [item.id]: e.target.value })),
-                        onBlur: () => commitAlias(item.id),
-                        onKeyDown: (e) => {
-                          if (e.key === 'Enter') {
-                            e.currentTarget.blur();
-                          }
-                        },
-                      }),
-                      h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'dsh-mq-icon-btn',
-                          title: '上移',
-                          disabled: idx === 0 || snap.saving,
-                          onClick: () => moveItem(idx, -1),
-                        },
-                        '↑',
-                      ),
-                      h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'dsh-mq-icon-btn',
-                          title: '下移',
-                          disabled: idx === rawItems.length - 1 || snap.saving,
-                          onClick: () => moveItem(idx, 1),
-                        },
-                        '↓',
-                      ),
-                    ),
                   ),
-
-                  // Per-window toggles
-                  visible && windows.length > 0
-                    ? h(
-                        'div',
-                        { className: 'dsh-mq-win-toggles' },
-                        windows.map((win) => {
-                          const wVisible = !hiddenWindows.has(windowKeyOf(item.id, win.id));
-                          const label = win.label || shortWindowTag(win);
-                          return h(
-                            'label',
-                            { key: win.id, className: 'dsh-mq-toggle', style: { fontSize: '12px' } },
-                            h('input', {
-                              type: 'checkbox',
-                              checked: wVisible,
-                              disabled: snap.saving,
-                              onChange: (e) => toggleWindowVisibility(item.id, win.id, e.target.checked),
-                            }),
-                            h('span', null, label),
-                          );
-                        }),
-                      )
-                    : null,
-
-                  // Live quota preview right inside Settings
-                  visible && visibleWindows.length > 0
-                    ? h(
-                        'div',
-                        { className: 'dsh-mq-preview-box' },
-                        renderWindowChips(React, {
-                          windows: visibleWindows,
-                          displayMode,
-                          nowMs,
-                          compact: true,
-                        }),
-                      )
-                    : null,
-                );
-              }),
+                ),
+              ],
         ),
       ),
 

@@ -22,6 +22,7 @@ import {
 import { QuotaConfigStore } from '../src/host/store.js';
 import { QuotaManager } from '../src/host/manager.js';
 import { API_PREFIX, createApiHandler } from '../src/host/routes.js';
+import { openModelQuotaSettings, shortWindowTag } from '../src/client/api.js';
 
 function createMockHostCtx({ dshHome, credentials = {}, loaderEntries = [] } = {}) {
   const listeners = new Map();
@@ -386,10 +387,57 @@ test('HTTP API supports state, config, credential save (no secret leak), and ref
     assert.equal(rRef.status, 200);
     assert.equal(rRef.json.sources[0].items[0].windows[0].text, '¥42.00');
 
+    // Disabling deepseek immediately removes it from sources
+    const rDisable = await invokeApi(handler, 'POST', '/config', {
+      providers: { deepseek: { enabled: false } },
+    });
+    assert.equal(rDisable.status, 200);
+    assert.equal(rDisable.json.sources.some((s) => s.sourceId === 'deepseek'), false);
+
+    // Re-enabling deepseek immediately re-fetches and returns its items
+    const rEnable = await invokeApi(handler, 'POST', '/config', {
+      providers: { deepseek: { enabled: true } },
+    });
+    assert.equal(rEnable.status, 200);
+    assert.equal(rEnable.json.sources.some((s) => s.sourceId === 'deepseek' && s.items.length > 0), true);
+
     manager.dispose();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('shortWindowTag preserves full model names and openModelQuotaSettings uses entry.store', () => {
+  assert.equal(shortWindowTag({ id: 'claude-opus-5-5', label: 'Claude Opus 5.5' }), 'Claude Opus 5.5');
+  assert.equal(shortWindowTag({ id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' }), 'Gemini 4 Carbon');
+  assert.equal(shortWindowTag({ id: '5h', label: '5 hours' }), '5h');
+  assert.equal(shortWindowTag({ id: '7d', label: '7 days' }), '周');
+  assert.equal(shortWindowTag({ id: 'monthly', label: '月额度' }), '月');
+
+  // Verify DSH SlotCore real shape: store is directly on entry.store (not entry.options.store)
+  let openedSection = null;
+  const fakeSlots = {
+    entriesOfSlot(name) {
+      if (name !== 'sidebar.settings') return [];
+      return [
+        {
+          component: () => null,
+          options: {},
+          store: {
+            create: () => ({
+              actions: {
+                openSection(id) {
+                  openedSection = id;
+                },
+              },
+            }),
+          },
+        },
+      ];
+    },
+  };
+  assert.equal(openModelQuotaSettings(null, fakeSlots), true);
+  assert.equal(openedSection, 'model-quota');
 });
 
 test('built lib/client.js loads via window.__ModuleLoader__ and mounts shell.bottom & settings.models.footer', () => {
