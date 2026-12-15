@@ -7,7 +7,7 @@
  * All 3 placements share consistent controls:
  *   - Gear icon always opens "设置 → 模型额度" directly
  *   - Pure-icon refresh button across all headers
- *   - Consistent 余/用 toggle with clear tooltips, placement switcher, and update time
+ *   - Consistent 剩余/已用 toggle with clear tooltips, placement switcher, and update time
  */
 
 import {
@@ -70,7 +70,7 @@ function renderPlacementBar(React, currentPlacement, store) {
   );
 }
 
-function renderDisplayModeToggle(React, displayMode, store, { compact = true, stopProp = false } = {}) {
+function renderDisplayModeToggle(React, displayMode, store, { stopProp = false } = {}) {
   const h = React.createElement;
   return h(
     'div',
@@ -90,7 +90,7 @@ function renderDisplayModeToggle(React, displayMode, store, { compact = true, st
         'data-active': displayMode === 'remaining' ? 'true' : 'false',
         onClick: () => store.updateConfig({ displayMode: 'remaining' }).catch(() => {}),
       },
-      compact ? '余' : '剩余',
+      '剩余',
     ),
     h(
       'button',
@@ -102,7 +102,7 @@ function renderDisplayModeToggle(React, displayMode, store, { compact = true, st
         'data-active': displayMode === 'used' ? 'true' : 'false',
         onClick: () => store.updateConfig({ displayMode: 'used' }).catch(() => {}),
       },
-      compact ? '用' : '已用',
+      '已用',
     ),
   );
 }
@@ -258,7 +258,7 @@ export function createCornerWidgetComponent(React, store) {
           h(
             'div',
             { className: 'dsh-q-card-topbar-actions' },
-            renderDisplayModeToggle(React, displayMode, store, { compact: true }),
+            renderDisplayModeToggle(React, displayMode, store),
             h(
               'button',
               {
@@ -394,7 +394,7 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
                   h(
                     'div',
                     { className: 'dsh-q-card-topbar-actions' },
-                    renderDisplayModeToggle(React, displayMode, store, { compact: true }),
+                    renderDisplayModeToggle(React, displayMode, store),
                     h(
                       'button',
                       {
@@ -469,7 +469,7 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
         h(
           'div',
           { className: 'dsh-q-card-topbar-actions' },
-          !collapsed ? renderDisplayModeToggle(React, displayMode, store, { compact: true, stopProp: true }) : null,
+          !collapsed ? renderDisplayModeToggle(React, displayMode, store, { stopProp: true }) : null,
           h(
             'button',
             {
@@ -688,7 +688,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
               'div',
               { className: 'dsh-q-bar-menu-row' },
               h('span', { className: 'dsh-q-bar-menu-label' }, '显示方式'),
-              renderDisplayModeToggle(React, displayMode, store, { compact: false }),
+              renderDisplayModeToggle(React, displayMode, store),
             ),
           ),
           document.body,

@@ -76,6 +76,7 @@ const CSS_TEXT = `
 
 .dsh-q-seg {
   display: inline-flex;
+  flex-shrink: 0;
   padding: 2px;
   border-radius: var(--dsw-radius-sm, 6px);
   background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.12));
@@ -90,6 +91,7 @@ const CSS_TEXT = `
   color: var(--dsw-alias-label-secondary, #888);
   font: inherit;
   font-size: 11px;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -305,12 +307,14 @@ const CSS_TEXT = `
   gap: 5px;
   font-size: 12.5px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .dsh-q-card-topbar-actions {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .dsh-q-card-scroll {

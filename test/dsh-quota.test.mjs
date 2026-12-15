@@ -37,6 +37,11 @@ import {
   shouldShowSourceBadge,
 } from '../src/client/api.js';
 import { renderWindowChips } from '../src/client/rings.js';
+import {
+  createBottomBarComponent,
+  createCornerWidgetComponent,
+  createSidebarWidgetComponent,
+} from '../src/client/quota-views.js';
 
 function createMockHostCtx({ dshHome, credentials = {}, loaderEntries = [] } = {}) {
   const listeners = new Map();
@@ -592,6 +597,89 @@ test('client helpers: displayShortName, badge deduplication, urgent window selec
     return out;
   };
   assert.deepEqual(collectTagTexts(chipTree), ['5小时额度', '周额度', '月额度']);
+
+  // 5c. Corner, sidebar (expanded card & narrow popover), and bottom bar all use full "剩余" / "已用" labels
+  const findDisplayModeLabels = (node) => {
+    if (!node || typeof node !== 'object') return null;
+    if (node.props?.['aria-label'] === '显示方式') {
+      return (node.children || [])
+        .filter((c) => c && typeof c === 'object' && c.type === 'button')
+        .map((btn) => (btn.children || []).join(''));
+    }
+    for (const child of node.children || []) {
+      const found = findDisplayModeLabels(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  const makeMockReact = (stateOverrides = []) => {
+    let stateIdx = 0;
+    return {
+      Fragment: Symbol('Fragment'),
+      createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+      useSyncExternalStore: (_, getSnap) => getSnap(),
+      useState: (init) => {
+        const idx = stateIdx++;
+        const val = idx in stateOverrides ? stateOverrides[idx] : typeof init === 'function' ? init() : init;
+        return [val, () => {}];
+      },
+      useEffect: () => {},
+      useLayoutEffect: () => {},
+      useCallback: (fn) => fn,
+      useRef: (v) => ({ current: v }),
+    };
+  };
+  const mockReactDOM = { createPortal: (node) => node };
+  const prevDoc = globalThis.document;
+  globalThis.document = { body: {} };
+  try {
+    const makeStore = (placement) => ({
+      subscribe: () => () => {},
+      getSnapshot: () => ({
+        status: 'ready',
+        config: {
+          placement,
+          displayMode: 'remaining',
+          cornerCollapsed: false,
+          sidebarCollapsed: false,
+          hiddenSources: [],
+          hiddenItems: [],
+          hiddenWindows: {},
+          aliases: {},
+        },
+        sources: [],
+        refreshingIds: [],
+      }),
+      load: async () => {},
+      refresh: async () => {},
+      updateConfig: async () => {},
+      openSettings: () => {},
+    });
+
+    const Corner = createCornerWidgetComponent(makeMockReact(), makeStore('corner'));
+    assert.deepEqual(findDisplayModeLabels(Corner()), ['剩余', '已用']);
+
+    const SidebarWide = createSidebarWidgetComponent(makeMockReact(), mockReactDOM, makeStore('sidebar'));
+    assert.deepEqual(findDisplayModeLabels(SidebarWide({ wide: true })), ['剩余', '已用']);
+
+    // For narrow sidebar popover: useState #0 is nowMs (from useNowTick), #1 is popoverOpen
+    const SidebarNarrow = createSidebarWidgetComponent(
+      makeMockReact([Date.now(), true]),
+      mockReactDOM,
+      makeStore('sidebar'),
+    );
+    assert.deepEqual(findDisplayModeLabels(SidebarNarrow({ wide: false })), ['剩余', '已用']);
+
+    // For bottom bar quick menu: useState #0 is nowMs, #1 is selected, #2 is menuOpen
+    const BottomBar = createBottomBarComponent(
+      makeMockReact([Date.now(), null, true]),
+      mockReactDOM,
+      makeStore('bottom'),
+    );
+    assert.deepEqual(findDisplayModeLabels(BottomBar()), ['剩余', '已用']);
+  } finally {
+    globalThis.document = prevDoc;
+  }
 
   // 6. Verify DSH SlotCore real shape: store is directly on entry.store (not entry.options.store)
   let openedSection = null;
