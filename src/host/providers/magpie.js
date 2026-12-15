@@ -121,34 +121,65 @@ export function parseMagpieCards(payload) {
     const windows = [];
     const seenWinIds = new Set();
     const rawWindows = Array.isArray(card.windows) ? card.windows : [];
+    const labelCounts = new Map();
+    for (const rw of rawWindows) {
+      if (!rw || typeof rw !== 'object' || (rw.aside === true && rw.text === true)) continue;
+      const key = String(rw.label || rw.name || '').trim().toLowerCase();
+      if (key) labelCounts.set(key, (labelCounts.get(key) || 0) + 1);
+    }
+
     for (let wi = 0; wi < rawWindows.length; wi += 1) {
       const w = rawWindows[wi];
       if (!w || typeof w !== 'object') continue;
       // Skip Magpie informational aside banners (e.g. ZCode gift-plan sign-in notices).
       if (w.aside === true && w.text === true) continue;
-      const wLabel = String(w.label || w.name || `窗口 ${wi + 1}`).trim();
+      const baseLabel = String(w.label || w.name || `窗口 ${wi + 1}`).trim();
+      const poolName = typeof w.pool === 'string' ? w.pool.trim() : '';
+      const isDupLabel = (labelCounts.get(baseLabel.toLowerCase()) || 0) > 1;
+      const wLabel = isDupLabel && poolName ? `${poolName} · ${baseLabel}` : baseLabel;
       const resetsAt = normalizeResetAt(
         w.resetsAt ?? w.resets_at ?? w.resetAt ?? w.reset_at ?? w.resetTime ?? w.nextResetTime,
       );
 
-      // Try numeric percentage first
+      // Try numeric percentage first.
+      // In Magpie's `/magpie/quotas/cards` schema, `w.used` is a 0..100 percentage even
+      // when `w.limit` is present, and Go's `omitempty` omits `w.amount` (and/or `w.used`)
+      // when a window resets to 0 (e.g. ZCode `0 / 12000`).
+      const parseRatioFromDisplay = () => {
+        if (typeof w.display !== 'string') return null;
+        const m = w.display.trim().match(/^([\d,.]+)\s*\/\s*([\d,.]+)$/);
+        if (!m) return null;
+        const numUsed = Number(m[1].replace(/,/g, ''));
+        const numLimit = Number(m[2].replace(/,/g, ''));
+        if (Number.isFinite(numUsed) && Number.isFinite(numLimit) && numLimit > 0) {
+          return clampPercent((numUsed / numLimit) * 100);
+        }
+        return null;
+      };
+
       let usedPct = null;
-      if (typeof w.used === 'number' && Number.isFinite(w.used) && w.limit == null && w.balance == null) {
-        usedPct = clampPercent(w.used);
-      } else if (typeof w.usedPercent === 'number' && Number.isFinite(w.usedPercent)) {
+      if (typeof w.usedPercent === 'number' && Number.isFinite(w.usedPercent)) {
         usedPct = clampPercent(w.usedPercent);
       } else if (typeof w.percent === 'number' && Number.isFinite(w.percent)) {
         usedPct = clampPercent(w.percent);
       } else if (typeof w.limit === 'number' && w.limit > 0) {
         const usedAmt =
-          typeof w.amount === 'number'
+          typeof w.amount === 'number' && Number.isFinite(w.amount)
             ? w.amount
-            : typeof w.balance === 'number'
+            : typeof w.balance === 'number' && Number.isFinite(w.balance)
               ? Math.max(0, w.limit - w.balance)
               : null;
-        if (usedAmt !== null && Number.isFinite(usedAmt)) {
+        if (usedAmt !== null) {
           usedPct = clampPercent((usedAmt / w.limit) * 100);
+        } else if (typeof w.used === 'number' && Number.isFinite(w.used)) {
+          usedPct = clampPercent(w.used <= 100 ? w.used : (w.used / w.limit) * 100);
+        } else {
+          usedPct = parseRatioFromDisplay();
         }
+      } else if (typeof w.used === 'number' && Number.isFinite(w.used)) {
+        usedPct = clampPercent(w.used);
+      } else {
+        usedPct = parseRatioFromDisplay();
       }
 
       let text = '';

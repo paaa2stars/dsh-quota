@@ -1,6 +1,6 @@
 {
   "name": "dsh-model-quota",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Clean, native always-visible model subscription quota bar for DeepSeek Harness with automatic post-turn refresh.",
   "type": "module",
   "license": "MIT",

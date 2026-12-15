@@ -185,6 +185,17 @@ test('provider response parsers normalize agy-link, magpie, and coding plans acc
             limit: 12000,
           },
           {
+            name: '5 hours reset',
+            used: 0,
+            display: '0 / 12000',
+            limit: 12000,
+          },
+          {
+            name: '5 hours display-only',
+            display: '0 / 12000',
+            limit: 12000,
+          },
+          {
             name: 'Gift plan notice',
             display: 'Sign in again',
             text: true,
@@ -200,8 +211,12 @@ test('provider response parsers normalize agy-link, magpie, and coding plans acc
     ],
   });
   assert.equal(magpie.length, 2);
-  assert.equal(magpie[0].windows.length, 1); // aside notice filtered out
+  assert.equal(magpie[0].windows.length, 3); // aside notice filtered out; 0/12000 windows still get 100% ring
   assert.equal(magpie[0].windows[0].resetsAt, '2026-12-15T15:00:00.000Z');
+  assert.equal(magpie[0].windows[1].usedPercent, 0);
+  assert.equal(magpie[0].windows[1].remainingPercent, 100);
+  assert.equal(magpie[0].windows[2].usedPercent, 0);
+  assert.equal(magpie[0].windows[2].remainingPercent, 100);
   assert.equal(magpie[1].windows[0].text, '¥18.50');
 
   // 3. Z.ai monitor limits
