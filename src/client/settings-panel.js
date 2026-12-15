@@ -2,13 +2,33 @@
  * Standalone Settings Page (`settings.section`, id: 'model-quota', label: '模型余量').
  *
  * Sections:
- *   1. 展示与刷新（常驻位置：右下角浮卡 / 左侧栏底部 / 底部状态栏 / 隐藏；余量/已用；自动刷新）
- *   2. 余量项与窗口精细选取（支持 Magpie 全部子渠道 & 全部渠道的单卡勾选、排序与单窗口开关）
- *   3. 渠道与凭据配置（安全写入 DSH 凭据库）
+ *   1. 展示与刷新（常驻位置、进度显示、会话结束自动刷新、精简后台刷新梯度：关闭 / 15m / 30m / 1h）
+ *   2. 展示项与窗口精细选取（支持 Magpie 全部子项：显示开关、自定义别名、排序、单窗口勾选 + 实时圆环余量预览）
+ *   3. 数据源与凭据配置
  */
 
-import { shortWindowTag, windowKeyOf } from './api.js';
-import { RefreshIcon } from './rings.js';
+import {
+  displayNameOfItem,
+  shortWindowTag,
+  sourceBadgeOf,
+  windowKeyOf,
+} from './api.js';
+import { renderWindowChips } from './rings.js';
+
+const INTERVAL_OPTIONS = [
+  { value: '0', label: '仅会话结束 / 手动' },
+  { value: '15', label: '每 15 分钟' },
+  { value: '30', label: '每 30 分钟' },
+  { value: '60', label: '每 1 小时' },
+];
+
+function normalizeIntervalOption(minutes) {
+  const n = Number(minutes);
+  if (!Number.isFinite(n) || n <= 0) return '0';
+  if (n <= 20) return '15';
+  if (n <= 45) return '30';
+  return '60';
+}
 
 export function createSettingsPanelComponent(React, store) {
   const h = React.createElement;
@@ -19,24 +39,33 @@ export function createSettingsPanelComponent(React, store) {
     const [editingId, setEditingId] = React.useState(null);
     const [secretInput, setSecretInput] = React.useState('');
     const [urlInput, setUrlInput] = React.useState('');
+    const [aliasDrafts, setAliasDrafts] = React.useState({});
+    const [nowMs, setNowMs] = React.useState(() => Date.now());
 
     React.useEffect(() => {
       store.load(false).catch(() => {});
+      const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+      return () => window.clearInterval(id);
     }, []);
 
     const cfg = snap.config || {};
     const providers = snap.providers || [];
     const enabledCount = providers.filter((p) => p.enabled).length;
-    const anyRefreshing = (snap.refreshingIds || []).length > 0;
+    const displayMode = cfg.displayMode === 'used' ? 'used' : 'remaining';
 
     const hiddenItems = new Set(cfg.hiddenItemIds || []);
     const hiddenWindows = new Set(cfg.hiddenWindowKeys || []);
+    const aliases = cfg.itemAliases || {};
 
-    // Collect every discovered item across all enabled sources (respecting itemOrder).
     const rawItems = [];
     for (const src of snap.sources || []) {
+      const sourceBadge = sourceBadgeOf(src.sourceId, src.label);
       for (const item of src.items || []) {
-        rawItems.push({ sourceId: src.sourceId, sourceLabel: src.label || src.sourceId, item });
+        rawItems.push({
+          sourceId: src.sourceId,
+          sourceBadge,
+          item,
+        });
       }
     }
     const orderIndex = new Map((cfg.itemOrder || []).map((id, i) => [id, i]));
@@ -70,6 +99,19 @@ export function createSettingsPanelComponent(React, store) {
       store.updateConfig({ itemOrder: ids }).catch(() => {});
     }
 
+    function commitAlias(itemId) {
+      if (!(itemId in aliasDrafts)) return;
+      const nextVal = String(aliasDrafts[itemId] ?? '').trim();
+      const prevVal = String(aliases[itemId] ?? '').trim();
+      setAliasDrafts((prev) => {
+        const copy = { ...prev };
+        delete copy[itemId];
+        return copy;
+      });
+      if (nextVal === prevVal) return;
+      store.updateConfig({ itemAliases: { [itemId]: nextVal } }).catch(() => {});
+    }
+
     function openEdit(prov) {
       if (editingId === prov.id) {
         setEditingId(null);
@@ -97,7 +139,7 @@ export function createSettingsPanelComponent(React, store) {
       'div',
       { className: 'dsh-mq-page', 'aria-label': '模型余量设置' },
 
-      // Card 1: Display & Refresh Preferences
+      // Card 1: Display & Refresh Preferences (no redundant refresh button)
       h(
         'section',
         { className: 'dsh-mq-card' },
@@ -113,17 +155,6 @@ export function createSettingsPanelComponent(React, store) {
               { className: 'dsh-mq-card-sub' },
               '随时查看各模型订阅配额、积分与余额，并在会话完成后自动刷新所用模型的余量。',
             ),
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsh-mq-btn',
-              disabled: anyRefreshing || snap.saving,
-              onClick: () => store.refresh(undefined, true).catch(() => {}),
-            },
-            RefreshIcon(React, anyRefreshing, 12),
-            h('span', null, '刷新'),
           ),
         ),
 
@@ -161,12 +192,12 @@ export function createSettingsPanelComponent(React, store) {
                 'select',
                 {
                   className: 'dsh-mq-select',
-                  value: cfg.displayMode === 'used' ? 'used' : 'remaining',
+                  value: displayMode,
                   disabled: snap.saving,
                   onChange: (e) => store.updateConfig({ displayMode: e.target.value }).catch(() => {}),
                 },
-                h('option', { value: 'remaining' }, '剩余百分比'),
-                h('option', { value: 'used' }, '已用百分比'),
+                h('option', { value: 'remaining' }, '剩余比例'),
+                h('option', { value: 'used' }, '已用比例'),
               ),
             ),
           ),
@@ -193,23 +224,19 @@ export function createSettingsPanelComponent(React, store) {
                 'select',
                 {
                   className: 'dsh-mq-select',
-                  value: String(cfg.refreshIntervalMinutes ?? 10),
+                  value: normalizeIntervalOption(cfg.refreshIntervalMinutes ?? 15),
                   disabled: snap.saving,
                   onChange: (e) =>
                     store.updateConfig({ refreshIntervalMinutes: Number(e.target.value) }).catch(() => {}),
                 },
-                h('option', { value: '0' }, '仅会话结束 / 手动'),
-                h('option', { value: '5' }, '每 5 分钟'),
-                h('option', { value: '10' }, '每 10 分钟'),
-                h('option', { value: '15' }, '每 15 分钟'),
-                h('option', { value: '30' }, '每 30 分钟'),
+                INTERVAL_OPTIONS.map((opt) => h('option', { key: opt.value, value: opt.value }, opt.label)),
               ),
             ),
           ),
         ),
       ),
 
-      // Card 2: Fine-grained item & window picker (covers Magpie sub-accounts & all other sources)
+      // Card 2: Fine-grained item & window picker + custom aliases + live quota preview
       h(
         'section',
         { className: 'dsh-mq-card' },
@@ -223,7 +250,7 @@ export function createSettingsPanelComponent(React, store) {
             h(
               'p',
               { className: 'dsh-mq-card-sub' },
-              '可逐项勾选要展示的渠道与子项（含 Magpie 内所有模型卡片），以及每个时间窗口（5h / 周 / 月 / 余额），并支持调整顺序。',
+              '可逐项勾选展示的渠道与子项（含 Magpie 所有子渠道）、设置自定义别名、开关单个时间窗口，并实时预览余量效果。',
             ),
           ),
         ),
@@ -231,14 +258,19 @@ export function createSettingsPanelComponent(React, store) {
           ? h(
               'div',
               { className: 'dsh-mq-prov-desc' },
-              '尚未拉取到余量项。请先在下方启用对应渠道并点右上角「刷新」。',
+              '尚未拉取到余量项，请在下方启用对应渠道。',
             )
           : h(
               'div',
               { className: 'dsh-mq-prov-list' },
-              rawItems.map(({ sourceLabel, item }, idx) => {
+              rawItems.map(({ sourceBadge, item }, idx) => {
                 const visible = !hiddenItems.has(item.id);
                 const windows = item.windows || [];
+                const visibleWindows = windows.filter((w) => !hiddenWindows.has(windowKeyOf(item.id, w.id)));
+                const shownName = displayNameOfItem(item, aliases, false);
+                const hasAlias = Boolean(aliases[item.id]);
+                const aliasValue = item.id in aliasDrafts ? aliasDrafts[item.id] : aliases[item.id] || '';
+
                 return h(
                   'div',
                   { key: item.id, className: 'dsh-mq-prov-item' },
@@ -254,13 +286,35 @@ export function createSettingsPanelComponent(React, store) {
                         disabled: snap.saving,
                         onChange: (e) => toggleItemVisibility(item.id, e.target.checked),
                       }),
-                      h('span', { style: { fontWeight: 500 } }, item.groupLabel || item.shortLabel),
-                      h('span', { className: 'dsh-mq-pill' }, sourceLabel),
-                      item.plan ? h('span', { className: 'dsh-mq-pill' }, item.plan) : null,
+                      h('span', { style: { fontWeight: 600 } }, shownName),
+                      h('span', { className: 'dsh-mq-pill' }, sourceBadge),
+                      hasAlias
+                        ? h(
+                            'span',
+                            { className: 'dsh-mq-prov-desc', style: { margin: 0 } },
+                            `(${item.groupLabel || item.shortLabel})`,
+                          )
+                        : null,
                     ),
                     h(
                       'div',
-                      { style: { display: 'inline-flex', gap: '4px' } },
+                      { style: { display: 'inline-flex', alignItems: 'center', gap: '4px' } },
+                      h('input', {
+                        type: 'text',
+                        className: 'dsh-mq-alias-input',
+                        placeholder: '自定义别名',
+                        maxLength: 60,
+                        value: aliasValue,
+                        title: '设置别名（回车或失焦保存，留空恢复默认名）',
+                        onChange: (e) =>
+                          setAliasDrafts((prev) => ({ ...prev, [item.id]: e.target.value })),
+                        onBlur: () => commitAlias(item.id),
+                        onKeyDown: (e) => {
+                          if (e.key === 'Enter') {
+                            e.currentTarget.blur();
+                          }
+                        },
+                      }),
                       h(
                         'button',
                         {
@@ -285,6 +339,8 @@ export function createSettingsPanelComponent(React, store) {
                       ),
                     ),
                   ),
+
+                  // Per-window toggles
                   visible && windows.length > 0
                     ? h(
                         'div',
@@ -303,6 +359,20 @@ export function createSettingsPanelComponent(React, store) {
                             }),
                             h('span', null, label),
                           );
+                        }),
+                      )
+                    : null,
+
+                  // Live quota preview right inside Settings
+                  visible && visibleWindows.length > 0
+                    ? h(
+                        'div',
+                        { className: 'dsh-mq-preview-box' },
+                        renderWindowChips(React, {
+                          windows: visibleWindows,
+                          displayMode,
+                          nowMs,
+                          compact: true,
                         }),
                       )
                     : null,

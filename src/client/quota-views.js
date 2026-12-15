@@ -2,17 +2,16 @@
  * Three switchable always-visible UI placements for "模型余量":
  *   1. `corner`  — Bottom-right collapsible overview card (`shell.overlay`)
  *   2. `sidebar` — Left sidebar footer collapsible card (`sidebar.footer.action`)
- *   3. `bottom`  — Horizontally scrollable bottom status bar with per-window colored rings (`shell.bottom`)
+ *   3. `bottom`  — Horizontally scrollable bottom status bar with per-window numbered rings + countdown (`shell.bottom`)
  *
- * Every placement uses colored SVG circular progress rings per time window (5h / 周 / 月 / 积分)
- * and lets the user switch placements directly from the widget header.
+ * All 3 placements share consistent controls (placement, 余/用, 刷新, and 1-click jump to "设置 → 模型余量").
  */
 
 import {
   displayPct,
+  formatCountdownClient,
   formatRelativeTime,
   healthLevelOfWindow,
-  ringColorOfLevel,
   selectVisibleEntries,
   shortWindowTag,
 } from './api.js';
@@ -31,7 +30,7 @@ const PLACEMENT_OPTIONS = [
   { id: 'bottom', label: '底栏' },
 ];
 
-function useNowTick(intervalMs = 30_000, React) {
+function useNowTick(intervalMs, React) {
   const [nowMs, setNowMs] = React.useState(() => Date.now());
   React.useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), intervalMs);
@@ -70,7 +69,7 @@ function renderOverviewBody(React, { items, statusEntries, displayMode, nowMs, c
     return h(
       'div',
       { className: 'dsh-mq-prov-desc', style: { padding: '6px 2px' } },
-      '暂无展示项。可在「设置 → 模型余量」中勾选渠道或具体余量项。',
+      '暂无展示项。可点击上方齿轮进入「设置 → 模型余量」勾选渠道。',
     );
   }
   return h(
@@ -96,6 +95,7 @@ function renderOverviewBody(React, { items, statusEntries, displayMode, nowMs, c
             'div',
             { className: 'dsh-mq-item-title' },
             h('span', null, st.label),
+            st.sourceBadge ? h('span', { className: 'dsh-mq-pill' }, st.sourceBadge) : null,
             st.isRefreshing ? h('span', { className: 'dsh-mq-dot-live' }) : null,
           ),
           h(
@@ -142,18 +142,21 @@ export function createCornerWidgetComponent(React, store) {
     const { items, statusEntries, latestFetchedAt } = selectVisibleEntries(snap);
 
     if (collapsed) {
-      // Compact pill showing mini colored rings of up to 4 items.
-      const previewRings = items.slice(0, 4).map((entry) => {
-        const win = entry.item.windows?.find((w) => typeof w.usedPercent === 'number');
-        if (!win) return null;
-        return RingGauge(React, {
-          percent: displayPct(win, displayMode),
-          level: healthLevelOfWindow(win),
-          size: 14,
-          strokeWidth: 2.2,
-          title: `${entry.item.shortLabel} ${displayPct(win, displayMode)}%`,
-        });
-      }).filter(Boolean);
+      const previewRings = items
+        .slice(0, 4)
+        .map((entry) => {
+          const win = entry.item.windows?.find((w) => typeof w.usedPercent === 'number');
+          if (!win) return null;
+          return RingGauge(React, {
+            percent: displayPct(win, displayMode),
+            level: healthLevelOfWindow(win),
+            size: 14,
+            strokeWidth: 2.2,
+            showNumber: false,
+            title: `${entry.displayShortName} ${displayPct(win, displayMode)}%`,
+          });
+        })
+        .filter(Boolean);
 
       return h(
         'div',
@@ -189,6 +192,16 @@ export function createCornerWidgetComponent(React, store) {
             'div',
             { className: 'dsh-mq-card-topbar-title' },
             h('span', null, '模型余量'),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-mq-icon-btn',
+                title: '打开模型余量设置',
+                onClick: () => store.openSettings(),
+              },
+              GearIcon(React, 12.5),
+            ),
             anyRefreshing ? h('span', { className: 'dsh-mq-dot-live' }) : null,
           ),
           h(
@@ -259,7 +272,6 @@ export function createCornerWidgetComponent(React, store) {
 
 /**
  * 2. Left Sidebar Footer Collapsible Card (`placement === 'sidebar'`).
- * Mounted in official `sidebar.footer.action`, receives `{ wide }`.
  */
 export function createSidebarWidgetComponent(React, ReactDOM, store) {
   const h = React.createElement;
@@ -280,7 +292,6 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
     const anyRefreshing = (snap.refreshingIds || []).length > 0;
     const { items, statusEntries, latestFetchedAt } = selectVisibleEntries(snap);
 
-    // Narrow collapsed sidebar rail -> single icon button that opens overview popover.
     if (!wide) {
       return h(
         React.Fragment,
@@ -303,7 +314,24 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
                 h(
                   'div',
                   { className: 'dsh-mq-card-topbar' },
-                  h('span', { className: 'dsh-mq-card-topbar-title' }, '模型余量'),
+                  h(
+                    'div',
+                    { className: 'dsh-mq-card-topbar-title' },
+                    h('span', null, '模型余量'),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'dsh-mq-icon-btn',
+                        title: '打开模型余量设置',
+                        onClick: () => {
+                          setPopoverOpen(false);
+                          store.openSettings();
+                        },
+                      },
+                      GearIcon(React, 12.5),
+                    ),
+                  ),
                   h(
                     'div',
                     { className: 'dsh-mq-card-topbar-actions' },
@@ -353,8 +381,21 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
         },
         h(
           'div',
-          { className: 'dsh-mq-card-topbar-title', style: { fontSize: '12px' } },
+          { className: 'dsh-mq-card-topbar-title', style: { fontSize: '12px', gap: '4px' } },
           h('span', null, '模型余量'),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dsh-mq-icon-btn',
+              title: '打开模型余量设置',
+              onClick: (e) => {
+                e.stopPropagation();
+                store.openSettings();
+              },
+            },
+            GearIcon(React, 12),
+          ),
           anyRefreshing ? h('span', { className: 'dsh-mq-dot-live' }) : null,
           collapsed && latestFetchedAt
             ? h('span', { className: 'dsh-mq-prov-desc', style: { margin: 0 } }, formatRelativeTime(latestFetchedAt, nowMs))
@@ -432,9 +473,9 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
 
 /**
  * 3. Horizontally Scrollable Bottom Status Bar (`placement === 'bottom'`).
- * - Mouse wheel scrolls horizontally (`deltaY` -> `scrollLeft`)
- * - Left/right arrow buttons appear automatically when overflowing
- * - Every time window (5h / 周 / 月 / 积分) has its own colored SVG circular progress ring
+ * - Ring shows pure integer inside; next to the ring shows window tag + reset countdown.
+ * - Clicking a chip opens ONLY that model's single card directly above it.
+ * - Gear menu has: 位置 + 显示 + "更多设置" button jumping to Settings -> 模型余量.
  */
 export function createBottomBarComponent(React, ReactDOM, store) {
   const h = React.createElement;
@@ -442,7 +483,6 @@ export function createBottomBarComponent(React, ReactDOM, store) {
   return function BottomQuotaBar() {
     const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
     const nowMs = useNowTick(30_000, React);
-    // Selected single chip to inspect: { key: string, anchorLeft: number } | null
     const [selected, setSelected] = React.useState(null);
     const [menuOpen, setMenuOpen] = React.useState(false);
     const [scrollState, setScrollState] = React.useState({ left: false, right: false });
@@ -544,7 +584,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
       setSelected({ key, anchorLeft: Math.max(10, Math.min(rawLeft, maxLeft)) });
     }
 
-    // Single-model popover card (only the clicked item, nothing else)
+    // Single-model popover card (ONLY the clicked item)
     let singlePopover = null;
     if (selected) {
       const matchedItem = items.find((e) => e.item.id === selected.key);
@@ -568,7 +608,12 @@ export function createBottomBarComponent(React, ReactDOM, store) {
           h(
             'div',
             { className: 'dsh-mq-item-head', style: { marginBottom: matchedStatus.message ? '4px' : 0 } },
-            h('span', { className: 'dsh-mq-item-title' }, matchedStatus.label),
+            h(
+              'div',
+              { className: 'dsh-mq-item-title' },
+              h('span', null, matchedStatus.label),
+              matchedStatus.sourceBadge ? h('span', { className: 'dsh-mq-pill' }, matchedStatus.sourceBadge) : null,
+            ),
             h(
               'button',
               {
@@ -607,7 +652,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
       }
     }
 
-    // Consistent quick settings menu matching Corner & Sidebar controls (placement + 余/用)
+    // Consistent quick settings menu: 位置 + 显示 + 更多设置
     const settingsMenu = menuOpen
       ? ReactDOM.createPortal(
           h(
@@ -647,6 +692,20 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                   '用',
                 ),
               ),
+            ),
+            h('div', { className: 'dsh-mq-bar-menu-divider' }),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-mq-bar-menu-more',
+                onClick: () => {
+                  setMenuOpen(false);
+                  store.openSettings();
+                },
+              },
+              GearIcon(React, 12),
+              h('span', null, '更多设置'),
             ),
           ),
           document.body,
@@ -696,16 +755,16 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                           type: 'button',
                           className: 'dsh-mq-chip',
                           'data-active': selected?.key === entry.item.id ? 'true' : 'false',
-                          title: `${entry.item.groupLabel || entry.item.shortLabel}（点击查看详情）`,
+                          title: `${entry.displayName} · ${entry.sourceBadge}（点击查看卡片）`,
                           onClick: (e) => toggleChip(entry.item.id, e),
                         },
                         entry.isRefreshing ? h('span', { className: 'dsh-mq-dot-live' }) : null,
-                        h('span', { className: 'dsh-mq-chip-name' }, entry.item.shortLabel),
+                        h('span', { className: 'dsh-mq-chip-name' }, entry.displayShortName),
                         ...(entry.item.windows || []).map((win) => {
                           const pct = displayPct(win, displayMode);
                           const level = healthLevelOfWindow(win);
-                          const color = ringColorOfLevel(level);
                           const tag = shortWindowTag(win);
+                          const cd = formatCountdownClient(win.resetsAt, nowMs);
                           if (pct === null) {
                             return h(
                               'span',
@@ -716,9 +775,14 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                           return h(
                             'span',
                             { key: win.id, className: 'dsh-mq-chip-win' },
-                            RingGauge(React, { percent: pct, level, size: 15, strokeWidth: 2.3 }),
-                            h('span', { className: 'dsh-mq-chip-tag' }, tag),
-                            h('span', { className: 'dsh-mq-chip-val', style: { color } }, `${pct}%`),
+                            RingGauge(React, {
+                              percent: pct,
+                              level,
+                              size: 20,
+                              strokeWidth: 2.1,
+                              showNumber: true,
+                            }),
+                            h('span', { className: 'dsh-mq-chip-tag' }, cd ? `${tag} ${cd}` : tag),
                           );
                         }),
                       ),

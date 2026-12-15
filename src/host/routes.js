@@ -139,6 +139,16 @@ export function createApiHandler(ctx, manager, store) {
           if (Array.isArray(body.itemOrder)) {
             draft.itemOrder = body.itemOrder.filter((x) => typeof x === 'string');
           }
+          if (body.itemAliases && typeof body.itemAliases === 'object' && !Array.isArray(body.itemAliases)) {
+            const nextAliases = { ...(draft.itemAliases || {}) };
+            for (const [id, alias] of Object.entries(body.itemAliases)) {
+              if (typeof id !== 'string' || !id) continue;
+              const trimmed = typeof alias === 'string' ? alias.trim().slice(0, 60) : '';
+              if (trimmed) nextAliases[id] = trimmed;
+              else delete nextAliases[id];
+            }
+            draft.itemAliases = nextAliases;
+          }
           if (body.providers && typeof body.providers === 'object') {
             for (const [id, patch] of Object.entries(body.providers)) {
               if (!PROVIDER_BY_ID[id] || !patch || typeof patch !== 'object') continue;

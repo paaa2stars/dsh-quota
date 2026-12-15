@@ -167,14 +167,29 @@ test('provider response parsers normalize agy-link, magpie, and coding plans acc
   assert.equal(agy.items[0].windows[0].remainingPercent, 82);
   assert.equal(agy.items[0].windows[1].remainingPercent, 75);
 
-  // 2. Magpie cards
+  // 2. Magpie cards (including zcode with both resetsAt + display, and filtering aside text notice)
   const magpie = parseMagpieCards({
     data: [
       {
-        provider: 'kimi',
-        label: 'Kimi Code',
-        plan: 'Pro',
-        windows: [{ name: '5h', label: '5小时', used: 22.5, resetsAt: '2026-12-15T15:00:00Z' }],
+        provider: 'zcode',
+        name: 'ZCode',
+        plan: 'GLM Coding Pro',
+        windows: [
+          {
+            name: '5 hours',
+            used: 3.38,
+            resetsAt: '2026-12-15T15:00:00Z',
+            display: '406 / 12000',
+            amount: 406,
+            limit: 12000,
+          },
+          {
+            name: 'Gift plan notice',
+            display: 'Sign in again',
+            text: true,
+            aside: true,
+          },
+        ],
       },
       {
         provider: 'deepseek',
@@ -184,7 +199,8 @@ test('provider response parsers normalize agy-link, magpie, and coding plans acc
     ],
   });
   assert.equal(magpie.length, 2);
-  assert.equal(magpie[0].windows[0].remainingPercent, 77.5);
+  assert.equal(magpie[0].windows.length, 1); // aside notice filtered out
+  assert.equal(magpie[0].windows[0].resetsAt, '2026-12-15T15:00:00.000Z');
   assert.equal(magpie[1].windows[0].text, '¥18.50');
 
   // 3. Z.ai monitor limits
@@ -340,22 +356,30 @@ test('HTTP API supports state, config, credential save (no secret leak), and ref
     assert.equal(dsProv.enabled, true);
     assert.equal(dsProv.credential.configured, true);
 
-    // Update display mode, placement, and fine-grained item/window filters
+    // Update display mode, placement, aliases, and fine-grained item/window filters
     const rCfg = await invokeApi(handler, 'POST', '/config', {
       placement: 'sidebar',
       displayMode: 'used',
-      refreshIntervalMinutes: 15,
+      refreshIntervalMinutes: 30,
       hiddenItemIds: ['magpie:deepseek:default'],
       hiddenWindowKeys: ['agy-link:acc_1:google::7d'],
       itemOrder: ['agy-link:acc_1:google', 'deepseek:default'],
+      itemAliases: { 'agy-link:acc_1:google': '我的 Gemini' },
     });
     assert.equal(rCfg.status, 200);
     assert.equal(rCfg.json.config.placement, 'sidebar');
     assert.equal(rCfg.json.config.displayMode, 'used');
-    assert.equal(rCfg.json.config.refreshIntervalMinutes, 15);
+    assert.equal(rCfg.json.config.refreshIntervalMinutes, 30);
     assert.deepEqual(rCfg.json.config.hiddenItemIds, ['magpie:deepseek:default']);
     assert.deepEqual(rCfg.json.config.hiddenWindowKeys, ['agy-link:acc_1:google::7d']);
     assert.deepEqual(rCfg.json.config.itemOrder, ['agy-link:acc_1:google', 'deepseek:default']);
+    assert.deepEqual(rCfg.json.config.itemAliases, { 'agy-link:acc_1:google': '我的 Gemini' });
+
+    // Empty alias clears it cleanly
+    const rClear = await invokeApi(handler, 'POST', '/config', {
+      itemAliases: { 'agy-link:acc_1:google': '' },
+    });
+    assert.deepEqual(rClear.json.config.itemAliases, {});
 
     // Explicit refresh
     const rRef = await invokeApi(handler, 'POST', '/refresh', { sourceIds: ['deepseek'] });

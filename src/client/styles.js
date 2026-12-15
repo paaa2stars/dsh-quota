@@ -209,6 +209,13 @@ const CSS_TEXT = `
   color: var(--dsw-alias-label-secondary, #888);
 }
 
+.dsh-mq-win-tag-strong {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
 .dsh-mq-win-val {
   font-size: 12px;
   font-weight: 600;
@@ -216,9 +223,9 @@ const CSS_TEXT = `
 }
 
 .dsh-mq-win-line2 {
-  font-size: 10px;
-  line-height: 1.15;
-  color: var(--dsw-alias-label-tertiary, #888);
+  font-size: 10.5px;
+  line-height: 1.2;
+  color: var(--dsw-alias-label-secondary, #888);
   white-space: nowrap;
 }
 
@@ -557,6 +564,55 @@ const CSS_TEXT = `
 .dsh-mq-bar-menu-label {
   color: var(--dsw-alias-label-secondary, #888);
   font-size: 11.5px;
+}
+
+.dsh-mq-bar-menu-divider {
+  height: 1px;
+  background: var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.18));
+  margin: 2px 0;
+}
+
+.dsh-mq-bar-menu-more {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: transparent;
+  color: var(--dsw-alias-label-primary, inherit);
+  font: inherit;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.dsh-mq-bar-menu-more:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.12));
+}
+
+.dsh-mq-alias-input {
+  height: 24px;
+  width: 120px;
+  padding: 0 7px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.25));
+  background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-1, transparent));
+  color: var(--dsw-alias-label-primary, inherit);
+  font: inherit;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.dsh-mq-alias-input:focus {
+  border-color: var(--dsw-focus-ring-color, #3b82f6);
+}
+
+.dsh-mq-preview-box {
+  margin-top: 8px;
+  padding-left: 22px;
 }
 
 /* ── Standalone Settings Page (settings.section) ──────────────────────────── */

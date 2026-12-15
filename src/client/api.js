@@ -4,6 +4,23 @@
 
 const API_BASE = 'dsh-model-quota/api';
 
+const SOURCE_BADGE_MAP = {
+  'agy-link': 'Antigravity',
+  magpie: 'Magpie',
+  zai: '智谱',
+  kimi: 'Kimi',
+  anthropic: 'Claude',
+  codex: 'Codex',
+  minimax: 'MiniMax',
+  deepseek: 'DeepSeek',
+  openrouter: 'OpenRouter',
+  siliconflow: '硅基流动',
+  commandcode: 'CommandCode',
+  clinepass: 'Cline',
+  'ollama-cloud': 'Ollama',
+  openkodo: 'OpenKodo',
+};
+
 function buildApiUrl(subpath) {
   const clean = subpath.startsWith('/') ? subpath.slice(1) : subpath;
   return new URL(`${API_BASE}/${clean}`, document.baseURI).href;
@@ -34,6 +51,40 @@ export function windowKeyOf(itemId, winId) {
   return `${itemId}::${winId}`;
 }
 
+export function sourceBadgeOf(sourceId, fallbackLabel = '') {
+  return SOURCE_BADGE_MAP[sourceId] || fallbackLabel || sourceId || '';
+}
+
+export function displayNameOfItem(item, itemAliases, compact = false) {
+  const alias = itemAliases && typeof itemAliases[item?.id] === 'string' ? itemAliases[item.id].trim() : '';
+  if (alias) return alias;
+  return compact ? item?.shortLabel || item?.groupLabel || '' : item?.groupLabel || item?.shortLabel || '';
+}
+
+/**
+ * Jump directly to DSH's native Settings modal -> "模型余量" section using
+ * `sidebar.settings`'s official shellStore (`actions.openSection('model-quota')`).
+ */
+export function openModelQuotaSettings(ctx) {
+  try {
+    const slots = ctx?.get?.('slots') ?? ctx?.slots;
+    const entries = slots?.entries?.('sidebar.settings') || [];
+    for (const entry of entries) {
+      const s = entry?.options?.store;
+      if (s && typeof s.create === 'function') {
+        const instance = s.create();
+        if (typeof instance?.actions?.openSection === 'function') {
+          instance.actions.openSection('model-quota');
+          return true;
+        }
+      }
+    }
+  } catch {
+    // Ignore if settings shell isn't mounted.
+  }
+  return false;
+}
+
 export function formatCountdownClient(iso, nowMs = Date.now()) {
   if (!iso) return '';
   const target = Date.parse(iso);
@@ -52,6 +103,12 @@ export function formatCountdownClient(iso, nowMs = Date.now()) {
   return remHours > 0 ? `${days}d${remHours}h` : `${days}d`;
 }
 
+export function formatResetLabel(iso, nowMs = Date.now()) {
+  const cd = formatCountdownClient(iso, nowMs);
+  if (!cd) return '';
+  return cd === '即将重置' ? cd : `${cd}重置`;
+}
+
 export function formatRelativeTime(ts, nowMs = Date.now()) {
   if (!ts || !Number.isFinite(ts)) return '';
   const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
@@ -61,7 +118,6 @@ export function formatRelativeTime(ts, nowMs = Date.now()) {
   return `${Math.floor(diffSec / 86400)}d 前`;
 }
 
-/** Short human tag for a window (5h / 周 / 月 / 积分 / 余额). */
 export function shortWindowTag(win) {
   const id = String(win?.id || '').toLowerCase();
   const label = String(win?.label || '').trim();
@@ -74,14 +130,6 @@ export function shortWindowTag(win) {
   return label.length <= 4 ? label : label.slice(0, 4);
 }
 
-/**
- * Semantic health level based on true remaining percentage (always consistent
- * whether displaying remaining % or used %).
- *   - 'high'   (> 50% left)   -> emerald green
- *   - 'mid'    (30%..50% left)-> vivid blue
- *   - 'warn'   (15%..30% left)-> warm amber
- *   - 'danger' (<= 15% left)  -> coral red
- */
 export function healthLevelOfWindow(win) {
   if (!win || typeof win.usedPercent !== 'number' || !Number.isFinite(win.usedPercent)) return 'neutral';
   const rem = 100 - win.usedPercent;
@@ -113,13 +161,13 @@ export function displayPct(win, displayMode) {
 }
 
 /**
- * Flatten, filter, and order visible items + windows across all enabled sources.
- * Also returns raw status placeholders for enabled sources in loading/error states.
+ * Flatten, filter, alias, and order visible items + windows across all enabled sources.
  */
 export function selectVisibleEntries(snap) {
   const cfg = snap?.config || {};
   const hiddenItems = new Set(cfg.hiddenItemIds || []);
   const hiddenWindows = new Set(cfg.hiddenWindowKeys || []);
+  const aliases = cfg.itemAliases || {};
   const order = Array.isArray(cfg.itemOrder) ? cfg.itemOrder : [];
   const orderIndex = new Map(order.map((id, i) => [id, i]));
   const refreshingSet = new Set(snap?.refreshingIds || []);
@@ -131,6 +179,7 @@ export function selectVisibleEntries(snap) {
   for (const src of snap?.sources || []) {
     if (src.fetchedAt > latestFetchedAt) latestFetchedAt = src.fetchedAt;
     const isRefreshing = refreshingSet.has(src.sourceId);
+    const sourceBadge = sourceBadgeOf(src.sourceId, src.label);
 
     if (Array.isArray(src.items) && src.items.length > 0) {
       for (const item of src.items) {
@@ -143,6 +192,9 @@ export function selectVisibleEntries(snap) {
           kind: 'item',
           sourceId: src.sourceId,
           sourceLabel: src.label || src.sourceId,
+          sourceBadge,
+          displayName: displayNameOfItem(item, aliases, false),
+          displayShortName: displayNameOfItem(item, aliases, true),
           item: { ...item, windows: visibleWindows },
           isRefreshing,
         });
@@ -152,6 +204,7 @@ export function selectVisibleEntries(snap) {
         kind: 'status',
         sourceId: src.sourceId,
         label: src.label || src.sourceId,
+        sourceBadge,
         status: src.status,
         message: src.message || '',
         isRefreshing,
@@ -181,10 +234,11 @@ export function createQuotaClientStore(ctx) {
       sidebarCollapsed: false,
       displayMode: 'remaining',
       autoRefreshOnTurnEnd: true,
-      refreshIntervalMinutes: 10,
+      refreshIntervalMinutes: 15,
       hiddenItemIds: [],
       hiddenWindowKeys: [],
       itemOrder: [],
+      itemAliases: {},
       providers: {},
     },
     sources: [],
@@ -299,12 +353,15 @@ export function createQuotaClientStore(ctx) {
   }
 
   async function updateConfig(patch) {
-    // Optimistically apply lightweight UI preferences so collapse/placement/filter feels instant.
     const prevConfig = state.config;
+    const mergedAliases =
+      patch.itemAliases && typeof patch.itemAliases === 'object'
+        ? { ...(prevConfig.itemAliases || {}), ...patch.itemAliases }
+        : prevConfig.itemAliases;
     setState({
       saving: true,
       error: null,
-      config: { ...prevConfig, ...patch },
+      config: { ...prevConfig, ...patch, itemAliases: mergedAliases },
     });
     try {
       const res = await apiRequest('config', {
@@ -420,6 +477,7 @@ export function createQuotaClientStore(ctx) {
     refresh,
     updateConfig,
     saveCredential,
+    openSettings: () => openModelQuotaSettings(ctx),
     dispose,
   };
 }

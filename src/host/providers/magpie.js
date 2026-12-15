@@ -124,8 +124,12 @@ export function parseMagpieCards(payload) {
     for (let wi = 0; wi < rawWindows.length; wi += 1) {
       const w = rawWindows[wi];
       if (!w || typeof w !== 'object') continue;
+      // Skip Magpie informational aside banners (e.g. ZCode gift-plan sign-in notices).
+      if (w.aside === true && w.text === true) continue;
       const wLabel = String(w.label || w.name || `窗口 ${wi + 1}`).trim();
-      const resetsAt = normalizeResetAt(w.resetsAt ?? w.resets_at);
+      const resetsAt = normalizeResetAt(
+        w.resetsAt ?? w.resets_at ?? w.resetAt ?? w.reset_at ?? w.resetTime ?? w.nextResetTime,
+      );
 
       // Try numeric percentage first
       let usedPct = null;
@@ -215,9 +219,7 @@ export function parseMagpieCards(payload) {
     }
 
     const prettyProvider = provider.charAt(0).toUpperCase() + provider.slice(1);
-    const shortLabel = labelName && labelName.toLowerCase() !== provider.toLowerCase()
-      ? `${prettyProvider} · ${labelName}`
-      : prettyProvider;
+    const shortLabel = labelName || prettyProvider;
 
     const baseId = `magpie:${slugify(provider, 'unknown')}:${slugify(accountRaw || labelName, 'default')}`;
     const dupCount = seenIds.get(baseId) || 0;
@@ -227,7 +229,7 @@ export function parseMagpieCards(payload) {
     items.push({
       id: stableId,
       provider: provider.toLowerCase(),
-      groupLabel: `Magpie · ${shortLabel}`,
+      groupLabel: shortLabel,
       shortLabel,
       ...(plan ? { plan } : {}),
       status: card.error ? 'error' : windows.length > 0 ? 'ok' : 'partial',

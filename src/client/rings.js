@@ -1,10 +1,10 @@
 /**
- * Crisp SVG circular progress ring gauges & shared UI icons for "模型余量".
+ * Crisp SVG circular progress ring gauges (with centered integer) & shared UI icons for "模型余量".
  */
 
 import {
   displayPct,
-  formatCountdownClient,
+  formatResetLabel,
   healthLevelOfWindow,
   ringColorOfLevel,
   shortWindowTag,
@@ -91,18 +91,29 @@ export function QuotaNavIcon(React, size = 16) {
 }
 
 /**
- * Crisp SVG Circular Progress Ring (`RingGauge`).
- * Always uses vivid semantic color (emerald / blue / amber / red) so quota level
- * is immediately readable at a glance even at 15px size.
+ * Crisp SVG Circular Progress Ring (`RingGauge`) with optional pure integer centered inside.
  */
-export function RingGauge(React, { percent, level, size = 18, strokeWidth = 2.4, title }) {
+export function RingGauge(React, { percent, level, size = 28, strokeWidth = 2.6, showNumber = true, title }) {
   const pct = typeof percent === 'number' && Number.isFinite(percent)
-    ? Math.max(0, Math.min(100, percent))
+    ? Math.max(0, Math.min(100, Math.round(percent)))
     : 0;
   const r = (size - strokeWidth) / 2;
   const c = 2 * Math.PI * r;
   const offset = c * (1 - pct / 100);
   const color = ringColorOfLevel(level);
+  const isThreeDigits = pct >= 100;
+  const fontSize =
+    size <= 22
+      ? isThreeDigits
+        ? 6.6
+        : 8.2
+      : size <= 26
+        ? isThreeDigits
+          ? 7.6
+          : 9.4
+        : isThreeDigits
+          ? 8.4
+          : 10.2;
 
   return React.createElement(
     'svg',
@@ -136,17 +147,90 @@ export function RingGauge(React, { percent, level, size = 18, strokeWidth = 2.4,
       transform: `rotate(-90 ${size / 2} ${size / 2})`,
       style: { transition: 'stroke-dashoffset 260ms ease, stroke 200ms ease' },
     }),
+    showNumber
+      ? React.createElement(
+          'text',
+          {
+            x: '50%',
+            y: '50%',
+            textAnchor: 'middle',
+            dominantBaseline: 'central',
+            fill: color,
+            fontSize,
+            fontWeight: 700,
+            style: { fontVariantNumeric: 'tabular-nums', letterSpacing: isThreeDigits ? '-0.4px' : undefined },
+          },
+          String(pct),
+        )
+      : null,
   );
 }
 
 /**
- * Render one model/channel card with dedicated colored circular rings for EVERY window
- * (5h, 周, 月, 积分, 余额) — reused across the corner overview card, sidebar card, and popover.
+ * Render the row of window chips (each with centered-number SVG ring + window tag + reset countdown).
+ * Reused in quota cards AND inside the Settings page live preview.
+ */
+export function renderWindowChips(React, { windows, displayMode, nowMs, compact }) {
+  const h = React.createElement;
+  return h(
+    'div',
+    { className: compact ? 'dsh-mq-ring-grid dsh-mq-ring-grid-compact' : 'dsh-mq-ring-grid' },
+    (windows || []).map((win) => {
+      const pct = displayPct(win, displayMode);
+      const level = healthLevelOfWindow(win);
+      const tag = shortWindowTag(win);
+      const resetLabel = formatResetLabel(win.resetsAt, nowMs);
+      const tooltip = [
+        win.label || tag,
+        pct !== null ? `${pct}%` : '',
+        win.text || '',
+        resetLabel,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
+      if (pct === null) {
+        return h(
+          'div',
+          { key: win.id, className: 'dsh-mq-win-chip dsh-mq-win-chip-text', title: tooltip },
+          h('span', { className: 'dsh-mq-win-tag' }, win.label || tag),
+          h('span', { className: 'dsh-mq-win-val' }, win.text || '—'),
+        );
+      }
+
+      // Always prioritize reset countdown over auxiliary display text (fixes zcode hiding countdown).
+      const subText = resetLabel || win.text || '';
+
+      return h(
+        'div',
+        { key: win.id, className: 'dsh-mq-win-chip', title: tooltip },
+        RingGauge(React, {
+          percent: pct,
+          level,
+          size: compact ? 26 : 30,
+          strokeWidth: compact ? 2.4 : 2.6,
+          showNumber: true,
+        }),
+        h(
+          'div',
+          { className: 'dsh-mq-win-info' },
+          h('div', { className: 'dsh-mq-win-tag-strong' }, tag),
+          subText ? h('div', { className: 'dsh-mq-win-line2' }, subText) : null,
+        ),
+      );
+    }),
+  );
+}
+
+/**
+ * Render one model/channel card:
+ *   - Header shows model name (or user alias) + source badge on its right + refresh icon.
+ *   - Body shows individual colored circular rings (with integer inside) + reset countdown per window.
  */
 export function renderQuotaItemCard(React, { entry, displayMode, nowMs, compact, onRefreshSource }) {
   const h = React.createElement;
-  const { item, sourceId, isRefreshing } = entry;
-  const windows = item.windows || [];
+  const { item, sourceId, sourceBadge, displayName, displayShortName, isRefreshing } = entry;
+  const titleText = compact ? displayShortName || item.shortLabel : displayName || item.groupLabel || item.shortLabel;
 
   return h(
     'div',
@@ -157,8 +241,8 @@ export function renderQuotaItemCard(React, { entry, displayMode, nowMs, compact,
       h(
         'div',
         { className: 'dsh-mq-item-title' },
-        h('span', { className: 'dsh-mq-item-name', title: item.groupLabel || item.shortLabel }, compact ? item.shortLabel : item.groupLabel || item.shortLabel),
-        item.plan ? h('span', { className: 'dsh-mq-pill' }, item.plan) : null,
+        h('span', { className: 'dsh-mq-item-name', title: titleText }, titleText),
+        sourceBadge ? h('span', { className: 'dsh-mq-pill' }, sourceBadge) : null,
         isRefreshing ? h('span', { className: 'dsh-mq-dot-live' }) : null,
       ),
       onRefreshSource
@@ -179,56 +263,6 @@ export function renderQuotaItemCard(React, { entry, displayMode, nowMs, compact,
         : null,
     ),
     item.message ? h('div', { className: 'dsh-mq-error-text' }, item.message) : null,
-    h(
-      'div',
-      { className: compact ? 'dsh-mq-ring-grid dsh-mq-ring-grid-compact' : 'dsh-mq-ring-grid' },
-      windows.map((win) => {
-        const pct = displayPct(win, displayMode);
-        const level = healthLevelOfWindow(win);
-        const color = ringColorOfLevel(level);
-        const tag = shortWindowTag(win);
-        const countdown = formatCountdownClient(win.resetsAt, nowMs);
-        const tooltip = [win.label || tag, pct !== null ? `${pct}%` : win.text, countdown ? `${countdown}后重置` : '']
-          .filter(Boolean)
-          .join(' · ');
-
-        if (pct === null) {
-          return h(
-            'div',
-            { key: win.id, className: 'dsh-mq-win-chip dsh-mq-win-chip-text', title: tooltip },
-            h('span', { className: 'dsh-mq-win-tag' }, win.label || tag),
-            h('span', { className: 'dsh-mq-win-val' }, win.text || '—'),
-          );
-        }
-
-        return h(
-          'div',
-          { key: win.id, className: 'dsh-mq-win-chip', title: tooltip },
-          RingGauge(React, {
-            percent: pct,
-            level,
-            size: compact ? 22 : 26,
-            strokeWidth: compact ? 2.6 : 2.8,
-          }),
-          h(
-            'div',
-            { className: 'dsh-mq-win-info' },
-            h(
-              'div',
-              { className: 'dsh-mq-win-line1' },
-              h('span', { className: 'dsh-mq-win-tag' }, tag),
-              h('span', { className: 'dsh-mq-win-val', style: { color } }, `${pct}%`),
-            ),
-            countdown || win.text
-              ? h(
-                  'div',
-                  { className: 'dsh-mq-win-line2' },
-                  win.text ? win.text : countdown === '即将重置' ? countdown : `${countdown}重置`,
-                )
-              : null,
-          ),
-        );
-      }),
-    ),
+    renderWindowChips(React, { windows: item.windows || [], displayMode, nowMs, compact }),
   );
 }

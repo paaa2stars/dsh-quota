@@ -82,7 +82,7 @@ export function parseAgyPoolPayload(payload) {
         id: `agy-link:${acc.id}:${family}`,
         provider: 'antigravity',
         family,
-        groupLabel: `Antigravity · ${info.label}${suffix}`,
+        groupLabel: `${info.label}${suffix}`,
         shortLabel: `${info.shortLabel}${suffix}`,
         ...(plan ? { plan } : {}),
         status: acc.authRequired ? 'error' : 'ok',

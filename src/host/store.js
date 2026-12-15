@@ -47,10 +47,11 @@ export function createDefaultConfig() {
     sidebarCollapsed: false,
     displayMode: 'remaining', // 'remaining' | 'used'
     autoRefreshOnTurnEnd: true,
-    refreshIntervalMinutes: 10, // 0 = manual + turn-end only
+    refreshIntervalMinutes: 15, // 0 = manual + turn-end only
     hiddenItemIds: [],
     hiddenWindowKeys: [],
     itemOrder: [],
+    itemAliases: {},
     providers: {}, // { [id]: { enabled: boolean, baseUrl?: string, region?: string } }
   };
 }
@@ -71,7 +72,7 @@ export function normalizeConfig(raw) {
   base.autoRefreshOnTurnEnd = raw.autoRefreshOnTurnEnd !== false;
   const interval = Number(raw.refreshIntervalMinutes);
   base.refreshIntervalMinutes =
-    Number.isFinite(interval) && interval >= 0 ? Math.min(1440, Math.round(interval)) : 10;
+    Number.isFinite(interval) && interval >= 0 ? Math.min(1440, Math.round(interval)) : 15;
 
   if (Array.isArray(raw.hiddenItemIds)) {
     base.hiddenItemIds = [...new Set(raw.hiddenItemIds.filter((x) => typeof x === 'string' && x.length > 0))].slice(
@@ -86,6 +87,14 @@ export function normalizeConfig(raw) {
   }
   if (Array.isArray(raw.itemOrder)) {
     base.itemOrder = [...new Set(raw.itemOrder.filter((x) => typeof x === 'string' && x.length > 0))].slice(0, 300);
+  }
+  if (raw.itemAliases && typeof raw.itemAliases === 'object' && !Array.isArray(raw.itemAliases)) {
+    for (const [id, alias] of Object.entries(raw.itemAliases)) {
+      if (typeof id !== 'string' || !id) continue;
+      if (typeof alias !== 'string') continue;
+      const trimmed = alias.trim().slice(0, 60);
+      if (trimmed) base.itemAliases[id] = trimmed;
+    }
   }
 
   if (raw.providers && typeof raw.providers === 'object') {
