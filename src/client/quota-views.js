@@ -22,6 +22,7 @@ import {
   RefreshIcon,
   renderQuotaItemCard,
   RingGauge,
+  SlidersIcon,
 } from './rings.js';
 
 const PLACEMENT_OPTIONS = [
@@ -413,9 +414,11 @@ export function createBottomBarComponent(React, ReactDOM, store) {
     const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
     const nowMs = useNowTick(30_000, React);
     const [open, setOpen] = React.useState(false);
+    const [menuOpen, setMenuOpen] = React.useState(false);
     const [scrollState, setScrollState] = React.useState({ left: false, right: false });
     const scrollerRef = React.useRef(null);
     const popoverRef = React.useRef(null);
+    const menuRef = React.useRef(null);
     const barRef = React.useRef(null);
 
     React.useEffect(() => {
@@ -452,13 +455,23 @@ export function createBottomBarComponent(React, ReactDOM, store) {
     }, [placement, items.length, statusEntries.length, updateScrollHints]);
 
     React.useEffect(() => {
-      if (!open) return undefined;
+      if (!open && !menuOpen) return undefined;
       const onPointerDown = (e) => {
-        if (popoverRef.current?.contains(e.target) || barRef.current?.contains(e.target)) return;
+        if (
+          popoverRef.current?.contains(e.target) ||
+          menuRef.current?.contains(e.target) ||
+          barRef.current?.contains(e.target)
+        ) {
+          return;
+        }
         setOpen(false);
+        setMenuOpen(false);
       };
       const onKeyDown = (e) => {
-        if (e.key === 'Escape') setOpen(false);
+        if (e.key === 'Escape') {
+          setOpen(false);
+          setMenuOpen(false);
+        }
       };
       window.addEventListener('mousedown', onPointerDown, true);
       window.addEventListener('keydown', onKeyDown);
@@ -466,7 +479,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
         window.removeEventListener('mousedown', onPointerDown, true);
         window.removeEventListener('keydown', onKeyDown);
       };
-    }, [open]);
+    }, [open, menuOpen]);
 
     if (placement !== 'bottom') return null;
 
@@ -548,6 +561,78 @@ export function createBottomBarComponent(React, ReactDOM, store) {
               { className: 'dsh-mq-card-foot' },
               renderPlacementBar(React, 'bottom', store),
               h('span', null, '可在「设置 → 模型余量」精细勾选'),
+            ),
+          ),
+          document.body,
+        )
+      : null;
+
+    const settingsMenu = menuOpen
+      ? ReactDOM.createPortal(
+          h(
+            'div',
+            { ref: menuRef, className: 'dsh-mq-bar-menu', role: 'dialog', 'aria-label': '模型余量快速设置' },
+            h(
+              'div',
+              { className: 'dsh-mq-bar-menu-row' },
+              h('span', { className: 'dsh-mq-bar-menu-label' }, '展示位置'),
+              renderPlacementBar(React, 'bottom', store),
+            ),
+            h(
+              'div',
+              { className: 'dsh-mq-bar-menu-row' },
+              h('span', { className: 'dsh-mq-bar-menu-label' }, '进度显示'),
+              h(
+                'div',
+                { className: 'dsh-mq-seg' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-mq-seg-btn',
+                    'data-active': displayMode === 'remaining' ? 'true' : 'false',
+                    onClick: () => store.updateConfig({ displayMode: 'remaining' }).catch(() => {}),
+                  },
+                  '剩余',
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-mq-seg-btn',
+                    'data-active': displayMode === 'used' ? 'true' : 'false',
+                    onClick: () => store.updateConfig({ displayMode: 'used' }).catch(() => {}),
+                  },
+                  '已用',
+                ),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'dsh-mq-bar-menu-row' },
+              h(
+                'label',
+                { className: 'dsh-mq-toggle', style: { fontSize: '11.5px' } },
+                h('input', {
+                  type: 'checkbox',
+                  checked: snap.config?.autoRefreshOnTurnEnd !== false,
+                  onChange: (e) =>
+                    store.updateConfig({ autoRefreshOnTurnEnd: e.target.checked }).catch(() => {}),
+                }),
+                h('span', null, '会话结束自动刷新'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-mq-text-btn',
+                  onClick: () => {
+                    setMenuOpen(false);
+                    store.updateConfig({ placement: 'off' }).catch(() => {});
+                  },
+                },
+                '隐藏',
+              ),
             ),
           ),
           document.body,
@@ -679,9 +764,24 @@ export function createBottomBarComponent(React, ReactDOM, store) {
             },
             RefreshIcon(React, anyRefreshing, 12),
           ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dsh-mq-icon-btn',
+              title: '快速设置（切换位置 / 显示模式）',
+              'aria-expanded': menuOpen ? 'true' : 'false',
+              onClick: () => {
+                setOpen(false);
+                setMenuOpen((v) => !v);
+              },
+            },
+            SlidersIcon(React, 13),
+          ),
         ),
       ),
       popover,
+      settingsMenu,
     );
   };
 }

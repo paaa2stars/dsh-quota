@@ -51,6 +51,27 @@ export function ChevronIcon(React, direction = 'down', size = 13) {
   );
 }
 
+export function SlidersIcon(React, size = 13) {
+  return React.createElement(
+    'svg',
+    {
+      width: size,
+      height: size,
+      viewBox: '0 0 16 16',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 1.45,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      'aria-hidden': 'true',
+    },
+    React.createElement('path', { d: 'M2.5 4.5h11M2.5 8h11M2.5 11.5h11' }),
+    React.createElement('circle', { cx: 5.5, cy: 4.5, r: 1.4, fill: 'var(--dsw-alias-bg-base, #1e1e1e)' }),
+    React.createElement('circle', { cx: 10.5, cy: 8, r: 1.4, fill: 'var(--dsw-alias-bg-base, #1e1e1e)' }),
+    React.createElement('circle', { cx: 6.5, cy: 11.5, r: 1.4, fill: 'var(--dsw-alias-bg-base, #1e1e1e)' }),
+  );
+}
+
 export function QuotaNavIcon(React, size = 16) {
   return React.createElement(
     'svg',

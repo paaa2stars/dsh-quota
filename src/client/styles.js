@@ -501,6 +501,36 @@ const CSS_TEXT = `
   overflow: hidden;
 }
 
+.dsh-mq-bar-menu {
+  position: fixed;
+  bottom: 36px;
+  right: 10px;
+  z-index: 9520;
+  width: 248px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-radius: var(--dsw-radius-xl, 12px);
+  background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-1, #1e1e1e));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.26));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+  color: var(--dsw-alias-label-primary, inherit);
+  font-size: 12px;
+}
+
+.dsh-mq-bar-menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dsh-mq-bar-menu-label {
+  color: var(--dsw-alias-label-secondary, #888);
+  font-size: 11.5px;
+}
+
 /* ── Standalone Settings Page (settings.section) ──────────────────────────── */
 .dsh-mq-page {
   display: flex;
