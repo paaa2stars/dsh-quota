@@ -347,7 +347,15 @@ export function selectVisibleEntries(snap) {
   return { items, statusEntries, latestFetchedAt };
 }
 
-export function createQuotaClientStore(ctx) {
+export function createQuotaClientStore(ctx, options = {}) {
+  const clientPollScheduleMs = Array.isArray(options.clientPollScheduleMs)
+    ? options.clientPollScheduleMs
+    : [3500, 7500, 12500];
+  const clientPendingMaxMs =
+    typeof options.clientPendingMaxMs === 'number' && options.clientPendingMaxMs > 0
+      ? options.clientPendingMaxMs
+      : 15_000;
+
   let state = {
     status: 'idle',
     saving: false,
@@ -373,7 +381,8 @@ export function createQuotaClientStore(ctx) {
   };
 
   const listeners = new Set();
-  const triggeredClientRefresh = new Map();
+  const handledTriggerIds = new Set();
+  const clientPending = new Map();
   let slotsRef = null;
   let eventSource = null;
   let reconnectTimer = null;
@@ -394,13 +403,56 @@ export function createQuotaClientStore(ctx) {
     emit();
   }
 
+  function mergeRefreshingIds(serverIds) {
+    const out = new Set(Array.isArray(serverIds) ? serverIds : []);
+    for (const id of clientPending.keys()) out.add(id);
+    return [...out];
+  }
+
+  function clearClientPending(sourceId, emitUpdate = false) {
+    const entry = clientPending.get(sourceId);
+    if (!entry) return false;
+    for (const t of entry.timers) clearTimeout(t);
+    if (entry.maxTimer) clearTimeout(entry.maxTimer);
+    clientPending.delete(sourceId);
+    if (emitUpdate && !disposed) {
+      setState({
+        refreshingIds: state.refreshingIds.filter((id) => id !== sourceId || clientPending.has(id)),
+      });
+    }
+    return true;
+  }
+
+  function checkClientPendingSettled(snapshot) {
+    if (!snapshot?.sourceId) return;
+    const entry = clientPending.get(snapshot.sourceId);
+    if (!entry) return;
+    const fetchedAt = Number(snapshot.fetchedAt || 0);
+    if (fetchedAt > entry.baselineFetchedAt) {
+      clearClientPending(snapshot.sourceId, false);
+    }
+  }
+
   function maybeTriggerClientHelper(snapshot) {
     const trigger = snapshot?.needsClientTrigger;
-    if (!trigger?.path) return;
-    const key = `${snapshot.sourceId}:${trigger.path}`;
-    const last = triggeredClientRefresh.get(key) || 0;
-    if (Date.now() - last < 15_000) return;
-    triggeredClientRefresh.set(key, Date.now());
+    if (!trigger?.path || !snapshot?.sourceId) return;
+    const triggerId = trigger.id || `${snapshot.sourceId}:${trigger.path}:${snapshot.fetchedAt || 0}`;
+    if (handledTriggerIds.has(triggerId)) return;
+    handledTriggerIds.add(triggerId);
+    if (handledTriggerIds.size > 60) {
+      const oldest = handledTriggerIds.values().next().value;
+      if (oldest !== undefined) handledTriggerIds.delete(oldest);
+    }
+
+    const sourceId = snapshot.sourceId;
+    const baselineFetchedAt =
+      typeof trigger.baselineUpdatedAt === 'number' && Number.isFinite(trigger.baselineUpdatedAt)
+        ? trigger.baselineUpdatedAt
+        : Number(snapshot.fetchedAt || 0);
+
+    clearClientPending(sourceId, false);
+    const entry = { baselineFetchedAt, timers: [], maxTimer: null };
+    clientPending.set(sourceId, entry);
 
     const url = new URL(trigger.path.replace(/^\//, ''), document.baseURI).href;
     fetch(url, {
@@ -409,32 +461,52 @@ export function createQuotaClientStore(ctx) {
       headers: { 'content-type': 'application/json' },
       body: '{}',
     })
-      .then(() => {
-        setTimeout(() => {
-          if (!disposed) {
+      .then((res) => {
+        if (disposed || clientPending.get(sourceId) !== entry) return;
+        if (!res || !res.ok) {
+          clearClientPending(sourceId, true);
+          return;
+        }
+        // Fallback polls in case SSE/fs.watch misses the pool.json write;
+        // cancelled immediately once a snapshot with a newer fetchedAt arrives.
+        for (const delay of clientPollScheduleMs) {
+          const t = setTimeout(() => {
+            if (disposed || clientPending.get(sourceId) !== entry) return;
             apiRequest('refresh', {
               method: 'POST',
-              body: JSON.stringify({ sourceIds: [snapshot.sourceId], force: false }),
+              body: JSON.stringify({ sourceIds: [sourceId], force: false }),
             })
-              .then((res) => applyFullState(res))
+              .then((full) => applyFullState(full))
               .catch(() => {});
-          }
-        }, 2500);
+          }, delay);
+          entry.timers.push(t);
+        }
+        entry.maxTimer = setTimeout(() => {
+          if (disposed || clientPending.get(sourceId) !== entry) return;
+          clearClientPending(sourceId, true);
+        }, clientPendingMaxMs);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!disposed && clientPending.get(sourceId) === entry) {
+          clearClientPending(sourceId, true);
+        }
+      });
   }
 
   function applyFullState(res) {
     if (!res) return;
     const sources = Array.isArray(res.sources) ? res.sources : state.sources;
-    for (const s of sources) maybeTriggerClientHelper(s);
+    for (const s of sources) {
+      if (s?.needsClientTrigger) maybeTriggerClientHelper(s);
+      else checkClientPendingSettled(s);
+    }
     setState({
       status: 'ready',
       error: null,
       config: res.config ?? state.config,
       sources,
       providers: Array.isArray(res.providers) ? res.providers : state.providers,
-      refreshingIds: Array.isArray(res.refreshingIds) ? res.refreshingIds : [],
+      refreshingIds: mergeRefreshingIds(res.refreshingIds),
     });
   }
 
@@ -606,23 +678,30 @@ export function createQuotaClientStore(ctx) {
           const msg = JSON.parse(evt.data);
           if (msg.type === 'refreshing') {
             setState({
-              refreshingIds: Array.isArray(msg.refreshingIds) ? msg.refreshingIds : state.refreshingIds,
+              refreshingIds: mergeRefreshingIds(
+                Array.isArray(msg.refreshingIds) ? msg.refreshingIds : state.refreshingIds,
+              ),
             });
           } else if (msg.type === 'updated' && msg.snapshot) {
-            maybeTriggerClientHelper(msg.snapshot);
             const isEnabled = state.config?.providers?.[msg.sourceId]?.enabled === true;
             if (isEnabled) {
+              if (msg.snapshot.needsClientTrigger) {
+                maybeTriggerClientHelper(msg.snapshot);
+              } else {
+                checkClientPendingSettled(msg.snapshot);
+              }
               const nextSources = state.sources.some((s) => s.sourceId === msg.sourceId)
                 ? state.sources.map((s) => (s.sourceId === msg.sourceId ? msg.snapshot : s))
                 : [...state.sources, msg.snapshot];
               setState({
                 sources: nextSources,
-                refreshingIds: Array.isArray(msg.refreshingIds) ? msg.refreshingIds : [],
+                refreshingIds: mergeRefreshingIds(msg.refreshingIds),
               });
             } else {
+              clearClientPending(msg.sourceId, false);
               setState({
                 sources: state.sources.filter((s) => s.sourceId !== msg.sourceId),
-                refreshingIds: Array.isArray(msg.refreshingIds) ? msg.refreshingIds : [],
+                refreshingIds: mergeRefreshingIds(msg.refreshingIds),
               });
             }
           } else if (msg.type === 'config' && msg.config) {
@@ -631,9 +710,13 @@ export function createQuotaClientStore(ctx) {
                 .filter(([, entry]) => entry?.enabled === true)
                 .map(([id]) => id),
             );
+            for (const id of [...clientPending.keys()]) {
+              if (!enabledSet.has(id)) clearClientPending(id, false);
+            }
             setState({
               config: msg.config,
               sources: state.sources.filter((s) => enabledSet.has(s.sourceId)),
+              refreshingIds: mergeRefreshingIds(state.refreshingIds.filter((id) => enabledSet.has(id))),
             });
             load(true).catch(() => {});
           }
@@ -661,6 +744,9 @@ export function createQuotaClientStore(ctx) {
 
   const dispose = () => {
     disposed = true;
+    for (const id of [...clientPending.keys()]) {
+      clearClientPending(id, false);
+    }
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;

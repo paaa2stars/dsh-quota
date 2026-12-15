@@ -12,19 +12,20 @@
 import { PROVIDER_CATALOG } from '../shared/format.js';
 import { matchSourcesForModel } from '../shared/model-map.js';
 import { describeProviderCredential, resolveProviderCredential } from './credentials.js';
+import { isAgyLinkPresent, watchAgyPool } from './providers/agy-link.js';
 import { isDeepSeekAccountSignedIn } from './providers/deepseek-account.js';
 import { discoverMagpieConfig } from './providers/magpie.js';
 import { detectAvailableProviders, queryProvider } from './providers/index.js';
 import { CONFIG_VERSION } from './store.js';
 
-const TURN_SETTLE_DELAY_MS = 1500;
+const TURN_SETTLE_DELAY_MS = 3000;
 const AUTO_REFRESH_COOLDOWN_MS = 10_000;
 
 export class QuotaManager {
   /**
    * @param {any} ctx
    * @param {import('./store.js').QuotaConfigStore} store
-   * @param {{ fetchImpl?: typeof fetch, turnSettleMs?: number, cooldownMs?: number }} [options]
+   * @param {{ fetchImpl?: typeof fetch, turnSettleMs?: number, cooldownMs?: number, watchDebounceMs?: number }} [options]
    */
   constructor(ctx, store, options = {}) {
     this.ctx = ctx;
@@ -32,11 +33,16 @@ export class QuotaManager {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.turnSettleMs = options.turnSettleMs ?? TURN_SETTLE_DELAY_MS;
     this.cooldownMs = options.cooldownMs ?? AUTO_REFRESH_COOLDOWN_MS;
+    this.watchDebounceMs = options.watchDebounceMs ?? 200;
 
     /** @type {Map<string, any>} */
     this.snapshots = new Map();
     /** @type {Map<string, Promise<any>>} */
     this.inFlight = new Map();
+    /** @type {Map<string, { force: boolean, reason: string }>} */
+    this.inFlightMeta = new Map();
+    /** @type {Map<string, { force: boolean, reason: string, model: any }>} */
+    this.pendingReruns = new Map();
     /** @type {Set<string>} */
     this.refreshingIds = new Set();
     /** @type {Map<string, number>} */
@@ -49,6 +55,10 @@ export class QuotaManager {
     this.subscribers = new Set();
     /** @type {ReturnType<typeof setInterval> | null} */
     this.periodicTimer = null;
+    /** @type {(() => void) | null} */
+    this.agyPoolWatcherDispose = null;
+    /** @type {Promise<void> | null} */
+    this.bootstrapPromise = null;
     this.disposed = false;
   }
 
@@ -58,21 +68,30 @@ export class QuotaManager {
   mount() {
     const { ctx } = this;
 
-    // Track running -> idle transitions to refresh only the model's quota after each turn.
-    const offStatus = ctx.on?.('agent/status', ({ agent, status }) => {
-      if (!agent?.id) return;
-      if (status === 'running') {
-        this.runningAgents.add(agent.id);
-        return;
-      }
-      if (status === 'idle' && this.runningAgents.delete(agent.id)) {
-        this.handleTurnCompleted(agent);
-      }
-    });
+    // Track running -> idle transitions globally across all agents (including subagents)
+    // to refresh only the model's quota after each turn.
+    const offStatus = ctx.on?.(
+      'agent/status',
+      ({ agent, status }) => {
+        if (!agent?.id) return;
+        if (status === 'running') {
+          this.runningAgents.add(agent.id);
+          return;
+        }
+        if (status === 'idle' && this.runningAgents.delete(agent.id)) {
+          this.handleTurnCompleted(agent);
+        }
+      },
+      { global: true },
+    );
 
-    const offDisposed = ctx.on?.('agent/disposed', ({ agent }) => {
-      if (agent?.id) this.runningAgents.delete(agent.id);
-    });
+    const offDisposed = ctx.on?.(
+      'agent/disposed',
+      ({ agent }) => {
+        if (agent?.id) this.runningAgents.delete(agent.id);
+      },
+      { global: true },
+    );
 
     const refreshDeepSeekAccountIfEnabled = () => {
       if (this.store.getSnapshot().providers?.['deepseek-account']?.enabled) {
@@ -102,24 +121,28 @@ export class QuotaManager {
   }
 
   async bootstrap() {
-    await this.store.migrateLegacyIfNeeded?.();
-    let cfg = this.store.getSnapshot();
-    if (!cfg.initialized) {
-      const detected = await detectAvailableProviders(this.ctx);
-      cfg = await this.store.update((draft) => {
-        draft.version = CONFIG_VERSION;
-        draft.initialized = true;
-        for (const id of detected) {
-          if (!draft.providers[id]) {
-            draft.providers[id] = { enabled: true };
+    if (this.bootstrapPromise) return this.bootstrapPromise;
+    this.bootstrapPromise = (async () => {
+      await this.store.migrateLegacyIfNeeded?.();
+      let cfg = this.store.getSnapshot();
+      if (!cfg.initialized) {
+        const detected = await detectAvailableProviders(this.ctx);
+        cfg = await this.store.update((draft) => {
+          draft.version = CONFIG_VERSION;
+          draft.initialized = true;
+          for (const id of detected) {
+            if (!draft.providers[id]) {
+              draft.providers[id] = { enabled: true };
+            }
           }
-        }
-      });
-    } else if ((cfg.version || 1) < CONFIG_VERSION) {
-      cfg = await this.migrateConfigV1ToV2(cfg);
-    }
-    this.resetPeriodicTimer();
-    await this.refreshEnabled({ force: false, reason: 'startup' });
+        });
+      } else if ((cfg.version || 1) < CONFIG_VERSION) {
+        cfg = await this.migrateConfigV1ToV2(cfg);
+      }
+      this.resetPeriodicTimer();
+      await this.refreshEnabled({ force: false, reason: 'startup' });
+    })();
+    return this.bootstrapPromise;
   }
 
   /**
@@ -204,9 +227,59 @@ export class QuotaManager {
       clearInterval(this.periodicTimer);
       this.periodicTimer = null;
     }
+    if (this.agyPoolWatcherDispose) {
+      this.agyPoolWatcherDispose();
+      this.agyPoolWatcherDispose = null;
+    }
     for (const t of this.pendingTimers.values()) clearTimeout(t);
     this.pendingTimers.clear();
+    this.pendingReruns.clear();
+    this.inFlightMeta.clear();
     this.subscribers.clear();
+  }
+
+  /**
+   * Keep a lightweight directory watcher on `$DSH_HOME/agy-accounts/` whenever `agy-link`
+   * is enabled so disk writes from async `agy usage` refreshes push over SSE immediately.
+   */
+  syncAgyPoolWatcher() {
+    const enabled = !this.disposed && this.store.getSnapshot().providers?.['agy-link']?.enabled === true;
+    if (!enabled) {
+      if (this.agyPoolWatcherDispose) {
+        this.agyPoolWatcherDispose();
+        this.agyPoolWatcherDispose = null;
+      }
+      return;
+    }
+    if (this.agyPoolWatcherDispose) return;
+    if (!isAgyLinkPresent(this.ctx)) return;
+    this.agyPoolWatcherDispose = watchAgyPool(
+      this.ctx,
+      (snap) => this.handleAgyPoolChanged(snap),
+      { debounceMs: this.watchDebounceMs },
+    );
+  }
+
+  handleAgyPoolChanged(snap) {
+    if (this.disposed || !snap) return;
+    if (this.store.getSnapshot().providers?.['agy-link']?.enabled !== true) return;
+    const prev = this.snapshots.get('agy-link');
+    if (
+      prev &&
+      !prev.needsClientTrigger &&
+      prev.fetchedAt === snap.fetchedAt &&
+      JSON.stringify(prev.items) === JSON.stringify(snap.items)
+    ) {
+      return;
+    }
+    this.snapshots.set('agy-link', snap);
+    this.broadcast({
+      type: 'updated',
+      sourceId: 'agy-link',
+      reason: 'pool-watch',
+      snapshot: snap,
+      refreshingIds: [...this.refreshingIds],
+    });
   }
 
   /** Subscribe to live state changes (used by SSE route). */
@@ -263,6 +336,7 @@ export class QuotaManager {
       clearInterval(this.periodicTimer);
       this.periodicTimer = null;
     }
+    this.syncAgyPoolWatcher();
     if (this.disposed) return;
     const minutes = this.store.getSnapshot().refreshIntervalMinutes;
     if (!minutes || minutes <= 0) return;
@@ -277,6 +351,8 @@ export class QuotaManager {
   /**
    * Called whenever an agent transitions from `running` to `idle`.
    * Identifies the model used in the completed turn and refreshes only its matching quota source(s).
+   * If a source is still within its cooldown window, defers the refresh to run once cooldown expires
+   * rather than dropping the turn's refresh.
    */
   handleTurnCompleted(agent) {
     const cfg = this.store.getSnapshot();
@@ -289,14 +365,15 @@ export class QuotaManager {
     const matchedIds = matchSourcesForModel(usedModel, enabledIds);
     if (matchedIds.length === 0) return;
 
-    this.ctx.logger?.debug?.(
-      `dsh-quota: turn finished (${usedModel.provider}/${usedModel.model}) -> scheduling refresh for [${matchedIds.join(', ')}]`,
-    );
-
     const now = Date.now();
     for (const sourceId of matchedIds) {
       const last = this.lastAutoRefreshAt.get(sourceId) || 0;
-      if (now - last < this.cooldownMs) continue;
+      const remainingCooldown = Math.max(0, this.cooldownMs - (now - last));
+      const delayMs = Math.max(this.turnSettleMs, remainingCooldown);
+
+      this.ctx.logger?.debug?.(
+        `dsh-quota: turn finished (${usedModel.provider}/${usedModel.model}) -> scheduling refresh for ${sourceId} in ${delayMs}ms`,
+      );
 
       if (this.pendingTimers.has(sourceId)) {
         clearTimeout(this.pendingTimers.get(sourceId));
@@ -306,7 +383,7 @@ export class QuotaManager {
         if (this.disposed) return;
         this.lastAutoRefreshAt.set(sourceId, Date.now());
         this.refreshOne(sourceId, { force: true, reason: 'turn-end', model: usedModel }).catch(() => {});
-      }, this.turnSettleMs);
+      }, delayMs);
       timer.unref?.();
       this.pendingTimers.set(sourceId, timer);
     }
@@ -327,17 +404,44 @@ export class QuotaManager {
         return { provider: cur.provider, model: cur.model };
       }
     } catch {
+      // Fall back to agent options.
+    }
+    try {
+      const opts = agent?.options;
+      if (opts?.provider || opts?.model) {
+        return { provider: opts.provider, model: opts.model };
+      }
+    } catch {
       // Ignore.
     }
     return null;
   }
 
   /**
-   * Refresh a single quota source (deduplicated per sourceId).
+   * Refresh a single quota source (deduplicated per sourceId, with trailing rerun
+   * when a newer force/turn-end request arrives while an earlier fetch is in flight).
    */
   async refreshOne(sourceId, { force = true, reason = 'manual', model = null } = {}) {
-    if (this.inFlight.has(sourceId)) {
-      return this.inFlight.get(sourceId);
+    if (sourceId === 'agy-link') {
+      this.syncAgyPoolWatcher();
+    }
+
+    const existing = this.inFlight.get(sourceId);
+    if (existing) {
+      const meta = this.inFlightMeta.get(sourceId);
+      const needsFollowUp =
+        force &&
+        (meta?.force === false ||
+          reason === 'turn-end' ||
+          reason === 'config' ||
+          reason === 'credential');
+      if (needsFollowUp) {
+        this.pendingReruns.set(sourceId, { force: true, reason, model });
+        if (reason === 'manual' || reason === 'config' || reason === 'credential') {
+          return existing.then(() => this.inFlight.get(sourceId) ?? this.snapshots.get(sourceId));
+        }
+      }
+      return existing;
     }
 
     const cfg = this.store.getSnapshot();
@@ -377,7 +481,13 @@ export class QuotaManager {
       })
       .finally(() => {
         this.inFlight.delete(sourceId);
-        this.refreshingIds.delete(sourceId);
+        this.inFlightMeta.delete(sourceId);
+        const queued = !this.disposed ? this.pendingReruns.get(sourceId) : null;
+        if (queued) {
+          this.pendingReruns.delete(sourceId);
+        } else {
+          this.refreshingIds.delete(sourceId);
+        }
         this.broadcast({
           type: 'updated',
           sourceId,
@@ -385,9 +495,16 @@ export class QuotaManager {
           snapshot: this.snapshots.get(sourceId),
           refreshingIds: [...this.refreshingIds],
         });
+        if (queued && !this.disposed) {
+          if (queued.reason === 'turn-end') {
+            this.lastAutoRefreshAt.set(sourceId, Date.now());
+          }
+          this.refreshOne(sourceId, queued).catch(() => {});
+        }
       });
 
     this.inFlight.set(sourceId, job);
+    this.inFlightMeta.set(sourceId, { force: Boolean(force), reason });
     return job;
   }
 
@@ -403,13 +520,13 @@ export class QuotaManager {
     await Promise.allSettled(
       targets.map((id) => this.refreshOne(id, { force, reason })),
     );
-    return this.buildStatePayload();
+    return this.buildStatePayload({ includeClientTriggers: Boolean(force) });
   }
 
   /**
    * Build the full non-sensitive state snapshot for UI rendering & settings.
    */
-  async buildStatePayload() {
+  async buildStatePayload({ includeClientTriggers = false } = {}) {
     const config = this.store.getSnapshot();
     const enabledIds = this.getEnabledSourceIds(config);
 
@@ -433,7 +550,13 @@ export class QuotaManager {
 
     const sources = enabledIds.map((id) => {
       const existing = this.snapshots.get(id);
-      if (existing) return existing;
+      if (existing) {
+        if (!includeClientTriggers && existing.needsClientTrigger) {
+          const { needsClientTrigger: _drop, ...clean } = existing;
+          return clean;
+        }
+        return existing;
+      }
       const meta = PROVIDER_CATALOG.find((p) => p.id === id);
       return {
         sourceId: id,

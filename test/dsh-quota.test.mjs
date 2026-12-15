@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
@@ -8,7 +8,7 @@ import vm from 'node:vm';
 
 import { matchSourcesForModel } from '../src/shared/model-map.js';
 import { formatResetCountdown, formatScaledCurrency, parseScaledDecimal, severityOfUsedPercent } from '../src/shared/format.js';
-import { parseAgyPoolPayload } from '../src/host/providers/agy-link.js';
+import { parseAgyPoolPayload, queryAgyLink } from '../src/host/providers/agy-link.js';
 import { parseDeepSeekAccountBalance, queryDeepSeekAccount } from '../src/host/providers/deepseek-account.js';
 import { parseMagpieCards } from '../src/host/providers/magpie.js';
 import { detectAvailableProviders, queryProvider } from '../src/host/providers/index.js';
@@ -27,6 +27,7 @@ import { QuotaConfigStore } from '../src/host/store.js';
 import { QuotaManager } from '../src/host/manager.js';
 import { API_PREFIX, createApiHandler } from '../src/host/routes.js';
 import {
+  createQuotaClientStore,
   describeCredentialBadge,
   displayNameOfItem,
   displayPct,
@@ -51,8 +52,15 @@ import {
   normalizeIntervalOption,
 } from '../src/client/settings-panel.js';
 
-function createMockHostCtx({ dshHome, credentials = {}, loaderEntries = [], deepseekAccount = null } = {}) {
+function createMockHostCtx({
+  dshHome,
+  credentials = {},
+  loaderEntries = [],
+  deepseekAccount = null,
+  webServer = null,
+} = {}) {
   const listeners = new Map();
+  const listenerOpts = new Map();
   const disposers = [];
   const credMap = new Map(Object.entries(credentials));
 
@@ -80,15 +88,19 @@ function createMockHostCtx({ dshHome, credentials = {}, loaderEntries = [], deep
   if (deepseekAccount) {
     services.set('deepseekAccount', deepseekAccount);
   }
+  if (webServer) {
+    services.set('webServer', webServer);
+  }
 
   return {
     logger: { debug() {}, info() {}, warn() {} },
     get(k) {
       return services.get(k);
     },
-    on(evt, fn) {
+    on(evt, fn, opts) {
       if (!listeners.has(evt)) listeners.set(evt, []);
       listeners.get(evt).push(fn);
+      if (opts) listenerOpts.set(evt, opts);
       return () => {
         const arr = listeners.get(evt) || [];
         const i = arr.indexOf(fn);
@@ -106,6 +118,7 @@ function createMockHostCtx({ dshHome, credentials = {}, loaderEntries = [], deep
       for (const d of disposers) d();
     },
     _credMap: credMap,
+    _listenerOpts: listenerOpts,
   };
 }
 
@@ -1453,4 +1466,328 @@ test('built lib/client.js loads via window.__ModuleLoader__ and mounts all dsh-q
   assert.ok(slots.some((s) => s.name === 'shell.bottom' && s.id === 'dsh-quota.bar'));
   assert.ok(slots.some((s) => s.name === 'settings.section' && s.id === 'quota'));
   assert.ok(slots.some((s) => s.name === 'settings.section.icon' && s.id === 'quota'));
+});
+
+test('QuotaManager watches atomic agy-link pool.json replacements and broadcasts fresh quota immediately', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-watch-'));
+  try {
+    const agyDir = join(dir, 'agy-accounts');
+    const poolPath = join(agyDir, 'pool.json');
+    mkdirSync(agyDir, { recursive: true });
+    const t0 = 1797360000000;
+    const t1 = t0 + 5000;
+    writeFileSync(
+      poolPath,
+      JSON.stringify({
+        accounts: [
+          {
+            id: 'acc_1',
+            enabled: true,
+            quotas: { google: { remainingFraction: 0.9, updatedAt: t0 } },
+          },
+        ],
+      }),
+    );
+
+    const ctx = createMockHostCtx({ dshHome: dir });
+    const store = new QuotaConfigStore(join(dir, 'storages', 'quota.json'));
+    const manager = new QuotaManager(ctx, store, { watchDebounceMs: 30 });
+    const events = [];
+    manager.subscribe((e) => events.push(e));
+    manager.mount();
+    await manager.bootstrap();
+
+    assert.equal(ctx._listenerOpts.get('agent/status')?.global, true);
+    assert.equal(manager.snapshots.get('agy-link').items[0].windows[0].remainingPercent, 90);
+    events.length = 0;
+
+    // Non-quota metadata update (same updatedAt & remainingFraction) must NOT trigger spurious SSE broadcast
+    const tmpMeta = `${poolPath}.meta.tmp`;
+    writeFileSync(
+      tmpMeta,
+      JSON.stringify({
+        accounts: [
+          {
+            id: 'acc_1',
+            enabled: true,
+            lastUsedAt: t0 + 1000,
+            quotas: { google: { remainingFraction: 0.9, updatedAt: t0 } },
+          },
+        ],
+      }),
+    );
+    renameSync(tmpMeta, poolPath);
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(events.filter((e) => e.reason === 'pool-watch').length, 0);
+
+    // Atomic replacement with updated quota must push SSE immediately
+    const tmpFresh = `${poolPath}.fresh.tmp`;
+    writeFileSync(
+      tmpFresh,
+      JSON.stringify({
+        accounts: [
+          {
+            id: 'acc_1',
+            enabled: true,
+            quotas: { google: { remainingFraction: 0.72, updatedAt: t1 } },
+          },
+        ],
+      }),
+    );
+    renameSync(tmpFresh, poolPath);
+
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline && !events.some((e) => e.reason === 'pool-watch')) {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+
+    const watchEvt = events.find((e) => e.type === 'updated' && e.sourceId === 'agy-link' && e.reason === 'pool-watch');
+    assert.ok(watchEvt, 'expected pool-watch SSE update after atomic pool.json rename');
+    assert.equal(watchEvt.snapshot.fetchedAt, t1);
+    assert.equal(watchEvt.snapshot.items[0].windows[0].remainingPercent, 72);
+    assert.equal(watchEvt.snapshot.needsClientTrigger, undefined);
+
+    ctx.dispose();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('QuotaManager defers turn-end refreshes inside cooldown and reruns when a turn ends mid-flight', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-defer-'));
+  try {
+    let fetchCount = 0;
+    let releaseSlowFetch = null;
+    let holdNext = false;
+    const mockFetch = async () => {
+      fetchCount += 1;
+      const callNum = fetchCount;
+      if (holdNext) {
+        holdNext = false;
+        await new Promise((r) => {
+          releaseSlowFetch = r;
+        });
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({ data: { limits: [{ type: 'TOKENS_LIMIT', unit: 3, percentage: callNum * 10 }] } }),
+      };
+    };
+
+    const ctx = createMockHostCtx({
+      dshHome: dir,
+      credentials: { ZAI_CODING_CN_API_KEY: 'test-zai-key' },
+    });
+    const store = new QuotaConfigStore(join(dir, 'storages', 'quota.json'));
+    const manager = new QuotaManager(ctx, store, {
+      fetchImpl: mockFetch,
+      turnSettleMs: 25,
+      cooldownMs: 140,
+    });
+    manager.mount();
+    await manager.bootstrap();
+    assert.equal(fetchCount, 1);
+
+    const fakeAgent = {
+      id: 'sess-defer',
+      session: { requestHeader: () => ({ config: { provider: 'zai-coding-cn', model: 'glm-5.4' } }) },
+    };
+
+    // Turn 1 triggers refresh #2 after turnSettleMs (~25ms)
+    ctx.emit('agent/status', { agent: fakeAgent, status: 'running' });
+    ctx.emit('agent/status', { agent: fakeAgent, status: 'idle' });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(fetchCount, 2);
+
+    // Turn 2 finishes INSIDE the 140ms cooldown window — must be deferred (not dropped!)
+    ctx.emit('agent/status', { agent: fakeAgent, status: 'running' });
+    ctx.emit('agent/status', { agent: fakeAgent, status: 'idle' });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(fetchCount, 2, 'should still respect cooldown before firing');
+
+    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(fetchCount, 3, 'deferred turn-end refresh must fire once cooldown expires');
+
+    // In-flight rerun: start a slow non-force refresh, then request a turn-end force refresh while in flight
+    holdNext = true;
+    const pPeriodic = manager.refreshOne('zai-cn', { force: false, reason: 'periodic' });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(fetchCount, 4);
+    assert.ok(releaseSlowFetch);
+
+    // Turn-end arrives mid-flight -> queues trailing rerun
+    manager.refreshOne('zai-cn', { force: true, reason: 'turn-end' }).catch(() => {});
+    releaseSlowFetch();
+    await pPeriodic;
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(fetchCount, 5, 'trailing force refresh must run immediately after in-flight non-force refresh');
+
+    ctx.dispose();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('agy-link 401 client trigger carries unique id, is stripped from GET /state, deduplicated, and settles on fresh data', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-trigger-'));
+  try {
+    const agyDir = join(dir, 'agy-accounts');
+    const poolPath = join(agyDir, 'pool.json');
+    mkdirSync(agyDir, { recursive: true });
+    const t0 = 1797360000000;
+    const t1 = t0 + 6000;
+    writeFileSync(
+      poolPath,
+      JSON.stringify({
+        accounts: [
+          {
+            id: 'acc_1',
+            enabled: true,
+            quotas: { google: { remainingFraction: 0.8, updatedAt: t0 } },
+          },
+        ],
+      }),
+    );
+
+    const ctx = createMockHostCtx({
+      dshHome: dir,
+      webServer: { getOrigin: () => 'http://127.0.0.1:3999' },
+    });
+    const fetch401 = async () => ({ ok: false, status: 401, text: async () => 'unauthorized' });
+
+    // 1. Host queryAgyLink returns unique trigger IDs + baselineUpdatedAt on 401
+    const snap1 = await queryAgyLink(ctx, { force: true, fetchImpl: fetch401 });
+    const snap2 = await queryAgyLink(ctx, { force: true, fetchImpl: fetch401 });
+    assert.ok(snap1.needsClientTrigger?.id);
+    assert.ok(snap2.needsClientTrigger?.id);
+    assert.notEqual(snap1.needsClientTrigger.id, snap2.needsClientTrigger.id);
+    assert.equal(snap1.needsClientTrigger.baselineUpdatedAt, t0);
+
+    // 2. GET /state strips needsClientTrigger while POST /refresh (force=true) keeps it
+    const store = new QuotaConfigStore(join(dir, 'storages', 'quota.json'));
+    await store.update((d) => {
+      d.initialized = true;
+      d.providers = { 'agy-link': { enabled: true } };
+    });
+    const manager = new QuotaManager(ctx, store, { fetchImpl: fetch401 });
+    const handler = createApiHandler(ctx, manager, store);
+
+    const rRefresh = await invokeApi(handler, 'POST', '/refresh', { sourceIds: ['agy-link'], force: true });
+    assert.ok(rRefresh.json.sources[0].needsClientTrigger?.id);
+
+    const rState = await invokeApi(handler, 'GET', '/state');
+    assert.equal(rState.json.sources[0].needsClientTrigger, undefined);
+    manager.dispose();
+
+    // 3. Client store deduplicates by trigger.id, keeps refreshingIds pending, and clears on fallback/SSE fresh data
+    const prevDoc = globalThis.document;
+    const prevFetch = globalThis.fetch;
+    const prevES = globalThis.EventSource;
+    const triggerCalls = [];
+    let pollCalls = 0;
+    let sseQuotaHandler = null;
+
+    globalThis.document = { baseURI: 'http://127.0.0.1:3999/' };
+    globalThis.EventSource = class MockEventSource {
+      addEventListener(name, fn) {
+        if (name === 'quota') sseQuotaHandler = fn;
+      }
+      close() {}
+    };
+    globalThis.fetch = async (url, init) => {
+      const sUrl = String(url);
+      if (sUrl.includes('/plugins/agy-link/pool/refresh-quota')) {
+        triggerCalls.push(sUrl);
+        return { ok: true, status: 200, json: async () => ({ ok: true, pending: true }) };
+      }
+      if (sUrl.includes('dsh-quota/api/refresh')) {
+        const body = JSON.parse(init.body || '{}');
+        if (body.force === true) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              config: { providers: { 'agy-link': { enabled: true } } },
+              sources: [snap1],
+              providers: [],
+              refreshingIds: [],
+            }),
+          };
+        }
+        pollCalls += 1;
+        // 1st poll still sees stale t0; 2nd poll sees fresh t1 (simulating 4.7s agy usage)
+        const updatedSnap =
+          pollCalls >= 2
+            ? {
+                ...snap1,
+                fetchedAt: t1,
+                needsClientTrigger: undefined,
+                items: [{ ...snap1.items[0], windows: [{ id: '5h', label: '5小时额度', remainingPercent: 65, usedPercent: 35 }] }],
+              }
+            : { ...snap1, needsClientTrigger: undefined };
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            config: { providers: { 'agy-link': { enabled: true } } },
+            sources: [updatedSnap],
+            providers: [],
+            refreshingIds: [],
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    };
+
+    try {
+      const clientStore = createQuotaClientStore(null, {
+        clientPollScheduleMs: [25, 65, 120],
+        clientPendingMaxMs: 500,
+      });
+
+      // Manual refresh delivers snap1 with trigger id; same id delivered via SSE must NOT double-trigger
+      await clientStore.refresh(['agy-link'], true);
+      sseQuotaHandler?.({
+        data: JSON.stringify({
+          type: 'updated',
+          sourceId: 'agy-link',
+          snapshot: snap1,
+          refreshingIds: [],
+        }),
+      });
+
+      assert.equal(triggerCalls.length, 1, 'same trigger.id across HTTP + SSE must trigger only once');
+      assert.ok(clientStore.getSnapshot().refreshingIds.includes('agy-link'), 'stays refreshing until fresh pool.json arrives');
+
+      // Wait for 2nd fallback poll to deliver t1
+      await new Promise((r) => setTimeout(r, 110));
+      assert.equal(clientStore.getSnapshot().sources[0].fetchedAt, t1);
+      assert.equal(clientStore.getSnapshot().sources[0].items[0].windows[0].remainingPercent, 65);
+      assert.equal(clientStore.getSnapshot().refreshingIds.includes('agy-link'), false);
+
+      // A brand-new trigger id (e.g. next turn or manual refresh immediately after) is NOT blocked by 15s cooldown
+      sseQuotaHandler?.({
+        data: JSON.stringify({
+          type: 'updated',
+          sourceId: 'agy-link',
+          snapshot: snap2,
+          refreshingIds: [],
+        }),
+      });
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(triggerCalls.length, 2, 'new trigger.id must not be blocked by old 15s cooldown');
+
+      clientStore.dispose();
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.fetch = prevFetch;
+      globalThis.EventSource = prevES;
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
