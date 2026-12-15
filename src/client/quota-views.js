@@ -18,11 +18,11 @@ import {
 } from './api.js';
 import {
   ChevronIcon,
+  GearIcon,
   QuotaNavIcon,
   RefreshIcon,
   renderQuotaItemCard,
   RingGauge,
-  SlidersIcon,
 } from './rings.js';
 
 const PLACEMENT_OPTIONS = [
@@ -363,6 +363,35 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
         h(
           'div',
           { className: 'dsh-mq-card-topbar-actions' },
+          !collapsed
+            ? h(
+                'div',
+                {
+                  className: 'dsh-mq-seg',
+                  onClick: (e) => e.stopPropagation(),
+                },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-mq-seg-btn',
+                    'data-active': displayMode === 'remaining' ? 'true' : 'false',
+                    onClick: () => store.updateConfig({ displayMode: 'remaining' }).catch(() => {}),
+                  },
+                  '余',
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-mq-seg-btn',
+                    'data-active': displayMode === 'used' ? 'true' : 'false',
+                    onClick: () => store.updateConfig({ displayMode: 'used' }).catch(() => {}),
+                  },
+                  '用',
+                ),
+              )
+            : null,
           h(
             'button',
             {
@@ -413,7 +442,8 @@ export function createBottomBarComponent(React, ReactDOM, store) {
   return function BottomQuotaBar() {
     const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
     const nowMs = useNowTick(30_000, React);
-    const [open, setOpen] = React.useState(false);
+    // Selected single chip to inspect: { key: string, anchorLeft: number } | null
+    const [selected, setSelected] = React.useState(null);
     const [menuOpen, setMenuOpen] = React.useState(false);
     const [scrollState, setScrollState] = React.useState({ left: false, right: false });
     const scrollerRef = React.useRef(null);
@@ -455,7 +485,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
     }, [placement, items.length, statusEntries.length, updateScrollHints]);
 
     React.useEffect(() => {
-      if (!open && !menuOpen) return undefined;
+      if (!selected && !menuOpen) return undefined;
       const onPointerDown = (e) => {
         if (
           popoverRef.current?.contains(e.target) ||
@@ -464,12 +494,12 @@ export function createBottomBarComponent(React, ReactDOM, store) {
         ) {
           return;
         }
-        setOpen(false);
+        setSelected(null);
         setMenuOpen(false);
       };
       const onKeyDown = (e) => {
         if (e.key === 'Escape') {
-          setOpen(false);
+          setSelected(null);
           setMenuOpen(false);
         }
       };
@@ -479,7 +509,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
         window.removeEventListener('mousedown', onPointerDown, true);
         window.removeEventListener('keydown', onKeyDown);
       };
-    }, [open, menuOpen]);
+    }, [selected, menuOpen]);
 
     if (placement !== 'bottom') return null;
 
@@ -502,86 +532,97 @@ export function createBottomBarComponent(React, ReactDOM, store) {
       el.scrollBy({ left: dir * 220, behavior: 'smooth' });
     }
 
-    const popover = open
-      ? ReactDOM.createPortal(
+    function toggleChip(key, event) {
+      setMenuOpen(false);
+      if (selected?.key === key) {
+        setSelected(null);
+        return;
+      }
+      const rect = event.currentTarget?.getBoundingClientRect?.();
+      const rawLeft = rect ? rect.left : 12;
+      const maxLeft = Math.max(10, (window.innerWidth || 800) - 340);
+      setSelected({ key, anchorLeft: Math.max(10, Math.min(rawLeft, maxLeft)) });
+    }
+
+    // Single-model popover card (only the clicked item, nothing else)
+    let singlePopover = null;
+    if (selected) {
+      const matchedItem = items.find((e) => e.item.id === selected.key);
+      const matchedStatus = !matchedItem
+        ? statusEntries.find((s) => `st:${s.sourceId}` === selected.key)
+        : null;
+
+      let cardNode = null;
+      if (matchedItem) {
+        cardNode = renderQuotaItemCard(React, {
+          entry: matchedItem,
+          displayMode,
+          nowMs,
+          compact: false,
+          onRefreshSource: (sid) => store.refresh([sid], true).catch(() => {}),
+        });
+      } else if (matchedStatus) {
+        cardNode = h(
+          'div',
+          { className: 'dsh-mq-item' },
           h(
             'div',
-            { ref: popoverRef, className: 'dsh-mq-popover', role: 'dialog', 'aria-label': '模型余量详情' },
+            { className: 'dsh-mq-item-head', style: { marginBottom: matchedStatus.message ? '4px' : 0 } },
+            h('span', { className: 'dsh-mq-item-title' }, matchedStatus.label),
             h(
-              'div',
-              { className: 'dsh-mq-card-topbar' },
-              h('span', { className: 'dsh-mq-card-topbar-title' }, '模型余量'),
-              h(
-                'div',
-                { className: 'dsh-mq-card-topbar-actions' },
-                h(
-                  'div',
-                  { className: 'dsh-mq-seg' },
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'dsh-mq-seg-btn',
-                      'data-active': displayMode === 'remaining' ? 'true' : 'false',
-                      onClick: () => store.updateConfig({ displayMode: 'remaining' }).catch(() => {}),
-                    },
-                    '余',
-                  ),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'dsh-mq-seg-btn',
-                      'data-active': displayMode === 'used' ? 'true' : 'false',
-                      onClick: () => store.updateConfig({ displayMode: 'used' }).catch(() => {}),
-                    },
-                    '用',
-                  ),
-                ),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'dsh-mq-text-btn',
-                    disabled: anyRefreshing,
-                    onClick: () => store.refresh(undefined, true).catch(() => {}),
-                  },
-                  RefreshIcon(React, anyRefreshing, 12),
-                  h('span', null, '刷新'),
-                ),
-              ),
-            ),
-            h(
-              'div',
-              { className: 'dsh-mq-card-scroll' },
-              renderOverviewBody(React, { items, statusEntries, displayMode, nowMs, compact: false, store }),
-            ),
-            h(
-              'div',
-              { className: 'dsh-mq-card-foot' },
-              renderPlacementBar(React, 'bottom', store),
-              h('span', null, '可在「设置 → 模型余量」精细勾选'),
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-mq-icon-btn',
+                title: '刷新',
+                disabled: matchedStatus.isRefreshing,
+                onClick: () => store.refresh([matchedStatus.sourceId], true).catch(() => {}),
+              },
+              RefreshIcon(React, matchedStatus.isRefreshing, 12),
             ),
           ),
-          document.body,
-        )
-      : null;
+          h(
+            'div',
+            { className: matchedStatus.status === 'error' ? 'dsh-mq-error-text' : 'dsh-mq-prov-desc' },
+            matchedStatus.message || (matchedStatus.status === 'loading' ? '查询中…' : '暂无数据'),
+          ),
+        );
+      }
 
+      if (cardNode) {
+        singlePopover = ReactDOM.createPortal(
+          h(
+            'div',
+            {
+              ref: popoverRef,
+              className: 'dsh-mq-single-popover',
+              style: { left: `${selected.anchorLeft}px` },
+              role: 'dialog',
+              'aria-label': '模型余量卡片',
+            },
+            cardNode,
+          ),
+          document.body,
+        );
+      }
+    }
+
+    // Consistent quick settings menu matching Corner & Sidebar controls (placement + 余/用)
     const settingsMenu = menuOpen
       ? ReactDOM.createPortal(
           h(
             'div',
-            { ref: menuRef, className: 'dsh-mq-bar-menu', role: 'dialog', 'aria-label': '模型余量快速设置' },
+            { ref: menuRef, className: 'dsh-mq-bar-menu', role: 'dialog', 'aria-label': '模型余量设置' },
             h(
               'div',
               { className: 'dsh-mq-bar-menu-row' },
-              h('span', { className: 'dsh-mq-bar-menu-label' }, '展示位置'),
+              h('span', { className: 'dsh-mq-bar-menu-label' }, '位置'),
               renderPlacementBar(React, 'bottom', store),
             ),
             h(
               'div',
               { className: 'dsh-mq-bar-menu-row' },
-              h('span', { className: 'dsh-mq-bar-menu-label' }, '进度显示'),
+              h('span', { className: 'dsh-mq-bar-menu-label' }, '显示'),
               h(
                 'div',
                 { className: 'dsh-mq-seg' },
@@ -593,7 +634,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                     'data-active': displayMode === 'remaining' ? 'true' : 'false',
                     onClick: () => store.updateConfig({ displayMode: 'remaining' }).catch(() => {}),
                   },
-                  '剩余',
+                  '余',
                 ),
                 h(
                   'button',
@@ -603,35 +644,8 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                     'data-active': displayMode === 'used' ? 'true' : 'false',
                     onClick: () => store.updateConfig({ displayMode: 'used' }).catch(() => {}),
                   },
-                  '已用',
+                  '用',
                 ),
-              ),
-            ),
-            h(
-              'div',
-              { className: 'dsh-mq-bar-menu-row' },
-              h(
-                'label',
-                { className: 'dsh-mq-toggle', style: { fontSize: '11.5px' } },
-                h('input', {
-                  type: 'checkbox',
-                  checked: snap.config?.autoRefreshOnTurnEnd !== false,
-                  onChange: (e) =>
-                    store.updateConfig({ autoRefreshOnTurnEnd: e.target.checked }).catch(() => {}),
-                }),
-                h('span', null, '会话结束自动刷新'),
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-mq-text-btn',
-                  onClick: () => {
-                    setMenuOpen(false);
-                    store.updateConfig({ placement: 'off' }).catch(() => {});
-                  },
-                },
-                '隐藏',
               ),
             ),
           ),
@@ -665,14 +679,10 @@ export function createBottomBarComponent(React, ReactDOM, store) {
             { ref: scrollerRef, className: 'dsh-mq-chips', onWheel: handleWheel },
             items.length === 0 && statusEntries.length === 0
               ? h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'dsh-mq-chip',
-                    onClick: () => setOpen((v) => !v),
-                  },
+                  'span',
+                  { className: 'dsh-mq-chip', style: { cursor: 'default' } },
                   h('span', { className: 'dsh-mq-chip-name' }, '模型余量'),
-                  h('span', { className: 'dsh-mq-chip-tag' }, snap.status === 'loading' ? '加载中…' : '点击展开'),
+                  h('span', { className: 'dsh-mq-chip-tag' }, snap.status === 'loading' ? '加载中…' : '暂无展示项'),
                 )
               : [
                   ...items.map((entry, idx) =>
@@ -685,9 +695,9 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                         {
                           type: 'button',
                           className: 'dsh-mq-chip',
-                          'data-active': open ? 'true' : 'false',
-                          title: `${entry.item.groupLabel || entry.item.shortLabel}（滚轮可横向滚动，点击展开总览）`,
-                          onClick: () => setOpen((v) => !v),
+                          'data-active': selected?.key === entry.item.id ? 'true' : 'false',
+                          title: `${entry.item.groupLabel || entry.item.shortLabel}（点击查看详情）`,
+                          onClick: (e) => toggleChip(entry.item.id, e),
                         },
                         entry.isRefreshing ? h('span', { className: 'dsh-mq-dot-live' }) : null,
                         h('span', { className: 'dsh-mq-chip-name' }, entry.item.shortLabel),
@@ -724,11 +734,16 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                         {
                           type: 'button',
                           className: 'dsh-mq-chip',
-                          onClick: () => setOpen((v) => !v),
+                          'data-active': selected?.key === `st:${st.sourceId}` ? 'true' : 'false',
+                          onClick: (e) => toggleChip(`st:${st.sourceId}`, e),
                         },
                         st.isRefreshing ? h('span', { className: 'dsh-mq-dot-live' }) : null,
                         h('span', { className: 'dsh-mq-chip-name' }, st.label),
-                        h('span', { className: st.status === 'error' ? 'dsh-mq-error-text' : 'dsh-mq-chip-tag' }, st.status === 'loading' ? '…' : '异常'),
+                        h(
+                          'span',
+                          { className: st.status === 'error' ? 'dsh-mq-error-text' : 'dsh-mq-chip-tag' },
+                          st.status === 'loading' ? '…' : '异常',
+                        ),
                       ),
                     ),
                   ),
@@ -751,7 +766,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
           'div',
           { className: 'dsh-mq-bar-right' },
           latestFetchedAt > 0
-            ? h('span', { className: 'dsh-mq-chip-tag' }, formatRelativeTime(latestFetchedAt, nowMs))
+            ? h('span', { className: 'dsh-mq-bar-time' }, formatRelativeTime(latestFetchedAt, nowMs))
             : null,
           h(
             'button',
@@ -769,18 +784,18 @@ export function createBottomBarComponent(React, ReactDOM, store) {
             {
               type: 'button',
               className: 'dsh-mq-icon-btn',
-              title: '快速设置（切换位置 / 显示模式）',
+              title: '设置',
               'aria-expanded': menuOpen ? 'true' : 'false',
               onClick: () => {
-                setOpen(false);
+                setSelected(null);
                 setMenuOpen((v) => !v);
               },
             },
-            SlidersIcon(React, 13),
+            GearIcon(React, 12.5),
           ),
         ),
       ),
-      popover,
+      singlePopover,
       settingsMenu,
     );
   };

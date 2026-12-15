@@ -479,8 +479,19 @@ const CSS_TEXT = `
 .dsh-mq-bar-right {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   flex-shrink: 0;
+}
+
+.dsh-mq-bar-time {
+  font-size: 10.5px;
+  color: var(--dsw-alias-label-tertiary, #888);
+  margin-right: 4px;
+}
+
+.dsh-mq-bar-right .dsh-mq-icon-btn {
+  width: 20px;
+  height: 20px;
 }
 
 .dsh-mq-popover {
@@ -501,16 +512,33 @@ const CSS_TEXT = `
   overflow: hidden;
 }
 
+.dsh-mq-single-popover {
+  position: fixed;
+  bottom: 36px;
+  z-index: 9500;
+  width: max-content;
+  min-width: 220px;
+  max-width: min(380px, calc(100vw - 20px));
+  border-radius: var(--dsw-radius-lg, 10px);
+  background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-1, #1e1e1e));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+.dsh-mq-single-popover > .dsh-mq-item {
+  background: transparent;
+}
+
 .dsh-mq-bar-menu {
   position: fixed;
   bottom: 36px;
   right: 10px;
   z-index: 9520;
-  width: 248px;
+  width: 224px;
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   border-radius: var(--dsw-radius-xl, 12px);
   background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-1, #1e1e1e));
   border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.26));

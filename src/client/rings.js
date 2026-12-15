@@ -51,7 +51,7 @@ export function ChevronIcon(React, direction = 'down', size = 13) {
   );
 }
 
-export function SlidersIcon(React, size = 13) {
+export function GearIcon(React, size = 13) {
   return React.createElement(
     'svg',
     {
@@ -60,15 +60,15 @@ export function SlidersIcon(React, size = 13) {
       viewBox: '0 0 16 16',
       fill: 'none',
       stroke: 'currentColor',
-      strokeWidth: 1.45,
+      strokeWidth: 1.4,
       strokeLinecap: 'round',
       strokeLinejoin: 'round',
       'aria-hidden': 'true',
     },
-    React.createElement('path', { d: 'M2.5 4.5h11M2.5 8h11M2.5 11.5h11' }),
-    React.createElement('circle', { cx: 5.5, cy: 4.5, r: 1.4, fill: 'var(--dsw-alias-bg-base, #1e1e1e)' }),
-    React.createElement('circle', { cx: 10.5, cy: 8, r: 1.4, fill: 'var(--dsw-alias-bg-base, #1e1e1e)' }),
-    React.createElement('circle', { cx: 6.5, cy: 11.5, r: 1.4, fill: 'var(--dsw-alias-bg-base, #1e1e1e)' }),
+    React.createElement('circle', { cx: 8, cy: 8, r: 2.2 }),
+    React.createElement('path', {
+      d: 'M6.7 2.2h2.6l.35 1.55c.4.14.78.34 1.12.58l1.5-.52 1.3 2.25-1.18 1.02c.05.3.08.6.08.92s-.03.62-.08.92l1.18 1.02-1.3 2.25-1.5-.52c-.34.24-.72.44-1.12.58L9.3 13.8H6.7l-.35-1.55a4.8 4.8 0 0 1-1.12-.58l-1.5.52-1.3-2.25 1.18-1.02a5.2 5.2 0 0 1 0-1.84L2.43 6.06l1.3-2.25 1.5.52c.34-.24.72-.44 1.12-.58L6.7 2.2Z',
+    }),
   );
 }
 
@@ -223,7 +223,7 @@ export function renderQuotaItemCard(React, { entry, displayMode, nowMs, compact,
               ? h(
                   'div',
                   { className: 'dsh-mq-win-line2' },
-                  win.text ? win.text : `${countdown}重置`,
+                  win.text ? win.text : countdown === '即将重置' ? countdown : `${countdown}重置`,
                 )
               : null,
           ),
