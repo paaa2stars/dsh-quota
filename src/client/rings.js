@@ -357,7 +357,7 @@ export function renderQuotaItemCard(React, { entry, displayMode, nowMs, compact,
   const { item, sourceId, sourceBadge, sourceLabel, showBadge, displayName, isRefreshing } = entry;
   const titleText = displayName || item.groupLabel || item.shortLabel;
   const hasError = item.status === 'error' || Boolean(item.message);
-  const refreshTitle = `刷新来源：${sourceBadge || sourceLabel || sourceId}`;
+  const refreshTitle = `刷新数据源：${sourceBadge || sourceLabel || sourceId}`;
 
   return h(
     'div',

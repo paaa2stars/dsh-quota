@@ -110,6 +110,10 @@ const CSS_TEXT = `
   background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.14));
   color: var(--dsw-alias-label-secondary, #888);
   flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ── Shared Quota Item Card with Per-Window Circular Rings ────────────────── */

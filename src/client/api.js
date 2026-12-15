@@ -170,18 +170,21 @@ export function displayWindowLabel(win) {
 
 export function describeCredentialBadge(cred) {
   if (!cred || !cred.configured) return '未配置';
-  if (cred.source === 'local-pool') return '已自动识别';
-  const suffix = cred.mask ? ` (${cred.mask})` : '';
-  if (cred.isPluginManaged) return `已单独配置${suffix}`;
-  if (
-    cred.source === 'claude-cli' ||
-    cred.source === 'codex-cli' ||
-    cred.source === 'claude-settings' ||
-    cred.source === 'env'
-  ) {
-    return `已本地识别${suffix}`;
+  if (cred.source === 'local-pool') return '本地账号池';
+  const ref = typeof cred.ref === 'string' ? cred.ref.trim() : '';
+  if (cred.isPluginManaged) {
+    return ref ? `独立凭据 · ${ref}` : '已配置独立凭据';
   }
-  return `已复用 DSH 凭据${suffix}`;
+  if (cred.source === 'env') {
+    return ref ? `环境变量 · ${ref}` : '环境变量';
+  }
+  if (cred.source === 'claude-settings') {
+    return ref ? `Claude 设置 · ${ref}` : '~/.claude/settings.json';
+  }
+  if (cred.source === 'claude-cli' || cred.source === 'codex-cli') {
+    return ref ? `本地登录 · ${ref}` : '本地登录';
+  }
+  return ref ? `DSH 凭据 · ${ref}` : 'DSH 凭据';
 }
 
 export function parseRatioPercent(text) {

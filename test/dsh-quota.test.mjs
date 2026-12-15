@@ -42,6 +42,11 @@ import {
   createCornerWidgetComponent,
   createSidebarWidgetComponent,
 } from '../src/client/quota-views.js';
+import {
+  createSettingsPanelComponent,
+  INTERVAL_OPTIONS,
+  normalizeIntervalOption,
+} from '../src/client/settings-panel.js';
 
 function createMockHostCtx({ dshHome, credentials = {}, loaderEntries = [] } = {}) {
   const listeners = new Map();
@@ -349,13 +354,30 @@ test('credentials resolve legacy DSH_MODEL_QUOTA_* refs and accurately flag isPl
     const dsDesc = await describeProviderCredential(ctx, 'deepseek');
     assert.equal(dsDesc.configured, true);
     assert.equal(dsDesc.isPluginManaged, true);
-    assert.match(describeCredentialBadge(dsDesc), /^已单独配置/);
+    assert.equal(dsDesc.ref, 'DSH_MODEL_QUOTA_DEEPSEEK_KEY');
+    assert.equal('mask' in dsDesc, false);
+    assert.equal(describeCredentialBadge(dsDesc), '独立凭据 · DSH_MODEL_QUOTA_DEEPSEEK_KEY');
 
-    // Shared DSH credential must NOT be marked isPluginManaged (fixes spurious "清除自填凭据" button)
+    // Shared DSH credential must NOT be marked isPluginManaged and must show ref name, never secret mask
     const zaiDesc = await describeProviderCredential(ctx, 'zai');
     assert.equal(zaiDesc.configured, true);
     assert.equal(zaiDesc.isPluginManaged, false);
-    assert.match(describeCredentialBadge(zaiDesc), /^已复用 DSH 凭据/);
+    assert.equal(zaiDesc.ref, 'ZAI_CODING_CN_API_KEY');
+    assert.equal('mask' in zaiDesc, false);
+    assert.equal(describeCredentialBadge(zaiDesc), 'DSH 凭据 · ZAI_CODING_CN_API_KEY');
+
+    assert.equal(
+      describeCredentialBadge({ configured: true, source: 'env', ref: 'DEEPSEEK_API_KEY', isPluginManaged: false }),
+      '环境变量 · DEEPSEEK_API_KEY',
+    );
+    assert.equal(
+      describeCredentialBadge({ configured: true, source: 'local-pool', ref: '', isPluginManaged: false }),
+      '本地账号池',
+    );
+    assert.equal(
+      describeCredentialBadge({ configured: true, source: 'claude-cli', ref: '~/.claude/.credentials.json', isPluginManaged: false }),
+      '本地登录 · ~/.claude/.credentials.json',
+    );
 
     // Clearing deepseek credential unsets both new and legacy refs
     await saveProviderCredential(ctx, 'deepseek', '');
@@ -366,6 +388,33 @@ test('credentials resolve legacy DSH_MODEL_QUOTA_* refs and accurately flag isPl
     const saved = await saveProviderCredential(ctx, 'deepseek', 'sk-new-abcdef1234');
     assert.equal(saved.ref, 'DSH_QUOTA_DEEPSEEK_KEY');
     assert.equal(ctx._credMap.get('DSH_QUOTA_DEEPSEEK_KEY'), 'sk-new-abcdef1234');
+
+    // Magpie custom apiKeyEnv discovered from loader is accurately reported in state payload without mask
+    const magpieCtx = createMockHostCtx({
+      dshHome: dir,
+      credentials: { MAGPIE_CUSTOM_GATEWAY_KEY: 'sk-magpie-secret-9999' },
+      loaderEntries: [
+        {
+          options: {
+            config: {
+              providers: {
+                magpie: { baseURL: 'http://127.0.0.1:8787', apiKeyEnv: 'MAGPIE_CUSTOM_GATEWAY_KEY' },
+              },
+            },
+          },
+        },
+      ],
+    });
+    const magpieStore = new QuotaConfigStore(join(dir, 'storages', 'magpie-quota.json'));
+    const magpieMgr = new QuotaManager(magpieCtx, magpieStore);
+    const payload = await magpieMgr.buildStatePayload();
+    const magpieProv = payload.providers.find((p) => p.id === 'magpie');
+    assert.equal(magpieProv.credential.configured, true);
+    assert.equal(magpieProv.credential.ref, 'MAGPIE_CUSTOM_GATEWAY_KEY');
+    assert.equal('mask' in magpieProv.credential, false);
+    assert.equal(JSON.stringify(payload).includes('sk-magpie'), false);
+    assert.equal(describeCredentialBadge(magpieProv.credential), 'DSH 凭据 · MAGPIE_CUSTOM_GATEWAY_KEY');
+    magpieMgr.dispose();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -468,12 +517,15 @@ test('HTTP API supports state, config, credential save (no secret leak), and ref
     });
     assert.equal(rCred.status, 200);
     assert.equal(rCred.json.ok, true);
-    // Secret must NEVER appear in API JSON response
+    // Secret (and any masked fragment) must NEVER appear in API JSON response
     assert.equal(JSON.stringify(rCred.json).includes('sk-secret-value-123456'), false);
+    assert.equal(JSON.stringify(rCred.json).includes('sk-s…'), false);
     const dsProv = rCred.json.providers.find((p) => p.id === 'deepseek');
     assert.equal(dsProv.enabled, true);
     assert.equal(dsProv.credential.configured, true);
     assert.equal(dsProv.credential.isPluginManaged, true);
+    assert.equal(dsProv.credential.ref, 'DSH_QUOTA_DEEPSEEK_KEY');
+    assert.equal('mask' in dsProv.credential, false);
 
     // Update display mode, placement, aliases, and fine-grained item/window filters
     const rCfg = await invokeApi(handler, 'POST', '/config', {
@@ -741,6 +793,272 @@ test('client displayPct & 3-tier healthLevelOfWindow derive ring percentage from
   const balanceWin = { id: 'balance', label: '余额', text: '¥18.50', resetsAt: '' };
   assert.equal(displayPct(balanceWin, 'remaining'), null);
   assert.equal(healthLevelOfWindow(balanceWin), 'neutral');
+});
+
+test('QuotaManager periodic refresh skips sources whose items or windows are all unchecked', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-periodic-'));
+  try {
+    const ctx = createMockHostCtx({ dshHome: dir });
+    const store = new QuotaConfigStore(join(dir, 'storages', 'quota.json'));
+    await store.update((draft) => {
+      draft.initialized = true;
+      draft.providers = {
+        zai: { enabled: true },
+        deepseek: { enabled: true },
+        magpie: { enabled: true },
+        kimi: { enabled: true },
+      };
+      draft.hiddenItemIds = ['zai:default', 'magpie:zcode:default'];
+      draft.hiddenWindowKeys = ['deepseek:default::balance'];
+    });
+    const manager = new QuotaManager(ctx, store);
+    manager.snapshots.set('zai', {
+      sourceId: 'zai',
+      status: 'ok',
+      items: [{ id: 'zai:default', windows: [{ id: '5h' }] }],
+    });
+    manager.snapshots.set('deepseek', {
+      sourceId: 'deepseek',
+      status: 'ok',
+      items: [{ id: 'deepseek:default', windows: [{ id: 'balance' }] }],
+    });
+    manager.snapshots.set('magpie', {
+      sourceId: 'magpie',
+      status: 'ok',
+      items: [
+        { id: 'magpie:zcode:default', windows: [{ id: '5h' }] },
+        { id: 'magpie:kimi:default', windows: [{ id: '5h' }] },
+      ],
+    });
+    manager.snapshots.set('kimi', {
+      sourceId: 'kimi',
+      status: 'unconfigured',
+      items: [],
+    });
+
+    // zai (item hidden), deepseek (all windows hidden), kimi (unconfigured) skipped; magpie kept (1 visible item)
+    assert.deepEqual(manager.getActivePeriodicSourceIds(), ['magpie']);
+
+    // Once all magpie items are also hidden, periodic targets become empty
+    await store.update((draft) => {
+      draft.hiddenItemIds = ['zai:default', 'magpie:zcode:default', 'magpie:kimi:default'];
+    });
+    assert.deepEqual(manager.getActivePeriodicSourceIds(), []);
+    manager.dispose();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('settings page unifies copy, interval options, collapsible quota items, per-item refresh, alias button placement, and credential ref badges', () => {
+  assert.deepEqual(
+    INTERVAL_OPTIONS.map((o) => [o.value, o.label]),
+    [
+      ['0', '关闭'],
+      ['1', '每 1 分钟'],
+      ['5', '每 5 分钟'],
+      ['15', '每 15 分钟'],
+      ['60', '每 1 小时'],
+      ['360', '每 6 小时'],
+      ['1440', '每 1 天'],
+    ],
+  );
+  assert.equal(normalizeIntervalOption(0), '0');
+  assert.equal(normalizeIntervalOption(1), '1');
+  assert.equal(normalizeIntervalOption(5), '5');
+  assert.equal(normalizeIntervalOption(15), '15');
+  assert.equal(normalizeIntervalOption(30), '15');
+  assert.equal(normalizeIntervalOption(60), '60');
+  assert.equal(normalizeIntervalOption(360), '360');
+  assert.equal(normalizeIntervalOption(1440), '1440');
+
+  const makeMockReact = (stateOverrides = []) => {
+    let stateIdx = 0;
+    return {
+      Fragment: Symbol('Fragment'),
+      createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+      useSyncExternalStore: (_, getSnap) => getSnap(),
+      useState: (init) => {
+        const idx = stateIdx++;
+        const val = idx in stateOverrides ? stateOverrides[idx] : typeof init === 'function' ? init() : init;
+        return [val, () => {}];
+      },
+      useEffect: () => {},
+    };
+  };
+
+  const walk = (node, visitor) => {
+    if (!node || typeof node !== 'object') return;
+    visitor(node);
+    for (const child of node.children || []) walk(child, visitor);
+  };
+  const textOf = (node) => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!node || typeof node !== 'object') return '';
+    return (node.children || []).map(textOf).join('');
+  };
+
+  const refreshCalls = [];
+  const configUpdates = [];
+  const snap = {
+    status: 'ready',
+    saving: false,
+    error: null,
+    config: {
+      placement: 'corner',
+      displayMode: 'remaining',
+      autoRefreshOnTurnEnd: true,
+      refreshIntervalMinutes: 15,
+      hiddenItemIds: ['magpie:hidden:default'],
+      hiddenWindowKeys: [],
+      itemOrder: ['zai:default', 'magpie:hidden:default', 'magpie:zcode:default'],
+      itemAliases: {},
+      providers: { zai: { enabled: true }, magpie: { enabled: true } },
+    },
+    sources: [
+      {
+        sourceId: 'zai',
+        label: '智谱 GLM / Z.ai',
+        status: 'ok',
+        items: [
+          {
+            id: 'zai:default',
+            groupLabel: '智谱 GLM / Z.ai',
+            shortLabel: 'GLM',
+            windows: [{ id: '5h', label: '5小时额度', remainingPercent: 80, usedPercent: 20 }],
+          },
+        ],
+      },
+      {
+        sourceId: 'magpie',
+        label: 'Magpie 网关',
+        status: 'ok',
+        items: [
+          {
+            id: 'magpie:hidden:default',
+            groupLabel: 'HiddenCard',
+            shortLabel: 'HiddenCard',
+            windows: [{ id: '5h', label: '5小时额度', remainingPercent: 90, usedPercent: 10 }],
+          },
+          {
+            id: 'magpie:zcode:default',
+            groupLabel: 'ZCode',
+            shortLabel: 'ZCode',
+            windows: [{ id: '5h', label: '5小时额度', remainingPercent: 70, usedPercent: 30 }],
+          },
+        ],
+      },
+    ],
+    providers: [
+      {
+        id: 'zai',
+        label: '智谱 GLM / Z.ai',
+        description: '智谱 Coding Plan',
+        enabled: true,
+        pluginCredentialRef: 'DSH_QUOTA_ZAI_KEY',
+        credential: { configured: true, source: 'store', ref: 'ZAI_CODING_CN_API_KEY', isPluginManaged: false },
+      },
+      {
+        id: 'magpie',
+        label: 'Magpie 网关',
+        description: 'Magpie 网关',
+        enabled: true,
+        hasBaseUrl: true,
+        credential: { configured: true, source: 'store', ref: 'MAGPIE_GATEWAY_KEY', isPluginManaged: false },
+      },
+    ],
+    refreshingIds: [],
+  };
+
+  const mockStore = {
+    subscribe: () => () => {},
+    getSnapshot: () => snap,
+    load: async () => {},
+    refresh: async (ids, force) => {
+      refreshCalls.push({ ids, force });
+    },
+    updateConfig: async (patch) => {
+      configUpdates.push(patch);
+    },
+    saveCredential: async () => {},
+  };
+
+  // Default state: showAllItems = false (state #0)
+  const SettingsCollapsed = createSettingsPanelComponent(makeMockReact([false]), mockStore);
+  const tree = SettingsCollapsed();
+
+  // 1. Placement options match panels ('侧栏', '底栏', '浮窗', '隐藏')
+  let placementOptions = [];
+  let intervalOptions = [];
+  let groupTitles = [];
+  let topRefreshText = '';
+  const allPills = [];
+  const itemRows = [];
+  walk(tree, (n) => {
+    if (n.type === 'select' && n.props['aria-label'] === '显示位置') {
+      placementOptions = (n.children || []).map(textOf);
+    }
+    if (n.type === 'select' && n.props['aria-label'] === '定时刷新') {
+      intervalOptions = (n.children || []).map(textOf);
+    }
+    if (n.type === 'h3' && n.props.className === 'dsh-q-group-title') {
+      groupTitles.push(textOf(n));
+    }
+    if (n.type === 'button' && n.props.className === 'dsh-q-btn dsh-q-btn-sm') {
+      topRefreshText = textOf(n);
+    }
+    if (n.props?.className === 'dsh-q-pill') {
+      allPills.push(textOf(n));
+    }
+    if (n.props?.className === 'dsh-q-item-row') {
+      itemRows.push(n);
+    }
+  });
+
+  assert.deepEqual(placementOptions, ['侧栏', '底栏', '浮窗', '隐藏']);
+  assert.deepEqual(intervalOptions, ['关闭', '每 1 分钟', '每 5 分钟', '每 15 分钟', '每 1 小时', '每 6 小时', '每 1 天']);
+  assert.deepEqual(groupTitles, ['常规', '额度项', '数据源']);
+  assert.equal(topRefreshText, '刷新额度');
+
+  // 2. Credential badges display variable names instead of masked secrets
+  assert.ok(allPills.includes('DSH 凭据 · ZAI_CODING_CN_API_KEY'));
+  assert.ok(allPills.includes('DSH 凭据 · MAGPIE_GATEWAY_KEY'));
+
+  // 3. Collapsed quota items show only the 2 checked items (zai + zcode), hiding magpie:hidden:default
+  const quotaItemRows = itemRows.slice(0, 2);
+  assert.equal(textOf(tree).includes('已勾选 2 / 3 个额度项'), true);
+  assert.equal(textOf(tree).includes('HiddenCard'), false);
+
+  // 4. First quota item row: edit alias button sits in left name block; right actions have refresh + move up/down
+  const firstRowFlex = quotaItemRows[0].children[0]; // .dsh-q-row
+  const leftBlock = firstRowFlex.children[0];
+  const rightBlock = firstRowFlex.children[1];
+  const leftButtons = [];
+  const rightButtons = [];
+  walk(leftBlock, (n) => {
+    if (n.type === 'button') leftButtons.push(n);
+  });
+  walk(rightBlock, (n) => {
+    if (n.type === 'button') rightButtons.push(n);
+  });
+  assert.equal(leftButtons.length, 1);
+  assert.equal(leftButtons[0].props.title, '编辑别名');
+  assert.deepEqual(
+    rightButtons.map((b) => b.props.title),
+    ['刷新 智谱 GLM / Z.ai 额度', '上移', '下移'],
+  );
+
+  // Trigger per-item refresh & move down across hidden item
+  rightButtons[0].props.onClick();
+  assert.deepEqual(refreshCalls, [{ ids: ['zai'], force: true }]);
+  rightButtons[2].props.onClick();
+  assert.deepEqual(configUpdates, [{ itemOrder: ['magpie:hidden:default', 'magpie:zcode:default', 'zai:default'] }]);
+
+  // 5. Expanded quota items (showAllItems = true) reveal HiddenCard
+  const SettingsExpanded = createSettingsPanelComponent(makeMockReact([true]), mockStore);
+  const expandedTree = SettingsExpanded();
+  assert.equal(textOf(expandedTree).includes('HiddenCard'), true);
+  assert.equal(textOf(expandedTree).includes('仅显示已勾选'), true);
 });
 
 test('built lib/index.js is a self-contained ESM bundle exporting the Cordis host plugin', async () => {

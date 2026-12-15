@@ -12,6 +12,7 @@
 import { PROVIDER_CATALOG } from '../shared/format.js';
 import { matchSourcesForModel } from '../shared/model-map.js';
 import { describeProviderCredential } from './credentials.js';
+import { discoverMagpieConfig } from './providers/magpie.js';
 import { detectAvailableProviders, queryProvider } from './providers/index.js';
 
 const TURN_SETTLE_DELAY_MS = 1500;
@@ -135,6 +136,31 @@ export class QuotaManager {
       .map(([id]) => id);
   }
 
+  /**
+   * Return enabled source IDs that have at least one visible (checked) item/window
+   * for periodic refresh. Sources whose items (or all windows of those items) are all
+   * unchecked by the user are skipped during background periodic refreshes.
+   */
+  getActivePeriodicSourceIds(cfg = this.store.getSnapshot()) {
+    const enabled = this.getEnabledSourceIds(cfg);
+    const hiddenItems = new Set(cfg.hiddenItemIds || []);
+    const hiddenWindows = new Set(cfg.hiddenWindowKeys || []);
+
+    return enabled.filter((sourceId) => {
+      const snap = this.snapshots.get(sourceId);
+      if (snap?.status === 'unconfigured') return false;
+      if (!snap || !Array.isArray(snap.items) || snap.items.length === 0) {
+        return true;
+      }
+      return snap.items.some((item) => {
+        if (hiddenItems.has(item.id)) return false;
+        const windows = Array.isArray(item.windows) ? item.windows : [];
+        if (windows.length === 0) return true;
+        return windows.some((w) => !hiddenWindows.has(`${item.id}::${w.id}`));
+      });
+    });
+  }
+
   resetPeriodicTimer() {
     if (this.periodicTimer) {
       clearInterval(this.periodicTimer);
@@ -144,7 +170,9 @@ export class QuotaManager {
     const minutes = this.store.getSnapshot().refreshIntervalMinutes;
     if (!minutes || minutes <= 0) return;
     this.periodicTimer = setInterval(() => {
-      this.refreshEnabled({ force: false, reason: 'periodic' }).catch(() => {});
+      const targets = this.getActivePeriodicSourceIds();
+      if (targets.length === 0) return;
+      this.refreshEnabled({ sourceIds: targets, force: false, reason: 'periodic' }).catch(() => {});
     }, minutes * 60_000);
     this.periodicTimer.unref?.();
   }
@@ -290,8 +318,13 @@ export class QuotaManager {
 
     const providerStatuses = await Promise.all(
       PROVIDER_CATALOG.map(async (meta) => {
-        const credInfo = await describeProviderCredential(this.ctx, meta.id);
         const cfgEntry = config.providers?.[meta.id] || { enabled: false };
+        const extraRefs = [];
+        if (meta.id === 'magpie') {
+          const discovered = discoverMagpieConfig(this.ctx, cfgEntry);
+          if (discovered?.apiKeyEnv) extraRefs.push(discovered.apiKeyEnv);
+        }
+        const credInfo = await describeProviderCredential(this.ctx, meta.id, { extraRefs });
         return {
           ...meta,
           enabled: Boolean(cfgEntry.enabled),

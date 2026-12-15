@@ -109,7 +109,7 @@ function renderDisplayModeToggle(React, displayMode, store, { stopProp = false }
 
 function renderStatusCard(React, st, { compact, store }) {
   const h = React.createElement;
-  const refreshTitle = `刷新来源：${st.sourceBadge || st.label}`;
+  const refreshTitle = `刷新数据源：${st.sourceBadge || st.label}`;
   return h(
     'div',
     { key: `st:${st.sourceId}`, className: compact ? 'dsh-q-item dsh-q-item-compact' : 'dsh-q-item' },
@@ -148,7 +148,7 @@ function renderOverviewBody(React, { items, statusEntries, displayMode, nowMs, c
     return h(
       'div',
       { className: 'dsh-q-prov-desc', style: { padding: '6px 2px' } },
-      '暂无展示项。可点击上方齿轮进入「设置 → 模型额度」启用数据源。',
+      '暂无额度项。可点击上方齿轮进入「设置 → 模型额度」启用数据源。',
     );
   }
   return h(
@@ -264,7 +264,7 @@ export function createCornerWidgetComponent(React, store) {
               {
                 type: 'button',
                 className: 'dsh-q-icon-btn',
-                title: '刷新全部',
+                title: '刷新额度',
                 disabled: anyRefreshing,
                 onClick: () => store.refresh(undefined, true).catch(() => {}),
               },
@@ -400,7 +400,7 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
                       {
                         type: 'button',
                         className: 'dsh-q-icon-btn',
-                        title: '刷新全部',
+                        title: '刷新额度',
                         disabled: anyRefreshing,
                         onClick: () => store.refresh(undefined, true).catch(() => {}),
                       },
@@ -724,7 +724,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                   'span',
                   { className: 'dsh-q-chip', style: { cursor: 'default' } },
                   h('span', { className: 'dsh-q-chip-name' }, '模型额度'),
-                  h('span', { className: 'dsh-q-chip-tag' }, snap.status === 'loading' ? '加载中…' : '暂无展示项'),
+                  h('span', { className: 'dsh-q-chip-tag' }, snap.status === 'loading' ? '加载中…' : '暂无额度项'),
                 )
               : [
                   ...items.map((entry, idx) => {

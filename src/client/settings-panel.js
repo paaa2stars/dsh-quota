@@ -3,8 +3,8 @@
  *
  * Sections:
  *   1. 常规（显示位置、显示方式、会话完成后刷新、定时刷新）
- *   2. 展示项与窗口（支持立即刷新、逐项勾选与单窗口预览、轻量内联别名编辑、SVG 排序按钮）
- *   3. 数据源（已启用/已识别置顶，默认展示已启用项，一键展开全部，准确凭据状态与清除按钮）
+ *   2. 额度项（默认仅显示已勾选、支持展开全部、刷新额度、单项刷新、名称旁内联编辑别名、排序与窗口预览）
+ *   3. 数据源（已启用/已配置置顶，默认仅显示已启用，展示凭据变量名/来源而非脱敏值）
  */
 
 import {
@@ -18,24 +18,31 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   ChevronIcon,
+  CloseIcon,
   EditIcon,
   RefreshIcon,
   renderWindowChips,
 } from './rings.js';
 
-const INTERVAL_OPTIONS = [
-  { value: '0', label: '仅会话结束 / 手动' },
+export const INTERVAL_OPTIONS = [
+  { value: '0', label: '关闭' },
+  { value: '1', label: '每 1 分钟' },
+  { value: '5', label: '每 5 分钟' },
   { value: '15', label: '每 15 分钟' },
-  { value: '30', label: '每 30 分钟' },
   { value: '60', label: '每 1 小时' },
+  { value: '360', label: '每 6 小时' },
+  { value: '1440', label: '每 1 天' },
 ];
 
-function normalizeIntervalOption(minutes) {
+export function normalizeIntervalOption(minutes) {
   const n = Number(minutes);
   if (!Number.isFinite(n) || n <= 0) return '0';
-  if (n <= 20) return '15';
-  if (n <= 45) return '30';
-  return '60';
+  if (n <= 2) return '1';
+  if (n <= 10) return '5';
+  if (n <= 30) return '15';
+  if (n <= 180) return '60';
+  if (n <= 720) return '360';
+  return '1440';
 }
 
 export function createSettingsPanelComponent(React, store) {
@@ -58,6 +65,7 @@ export function createSettingsPanelComponent(React, store) {
 
   return function QuotaSettingsPage() {
     const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+    const [showAllItems, setShowAllItems] = React.useState(false);
     const [showAllProviders, setShowAllProviders] = React.useState(false);
     const [editingId, setEditingId] = React.useState(null);
     const [secretInput, setSecretInput] = React.useState('');
@@ -130,6 +138,17 @@ export function createSettingsPanelComponent(React, store) {
       return ra - rb;
     });
 
+    const checkedItemsCount = rawItems.filter(({ item }) => !hiddenItems.has(item.id)).length;
+    const canToggleItems = checkedItemsCount < rawItems.length;
+    const itemToggleLabel = showAllItems
+      ? checkedItemsCount > 0
+        ? '仅显示已勾选'
+        : '收起'
+      : '显示全部';
+    const visibleItems = showAllItems
+      ? rawItems
+      : rawItems.filter(({ item }) => !hiddenItems.has(item.id));
+
     function toggleItemVisibility(itemId, visible) {
       const next = new Set(hiddenItems);
       if (visible) next.delete(itemId);
@@ -145,12 +164,17 @@ export function createSettingsPanelComponent(React, store) {
       store.updateConfig({ hiddenWindowKeys: [...next] }).catch(() => {});
     }
 
-    function moveItem(index, delta) {
-      const target = index + delta;
-      if (target < 0 || target >= rawItems.length) return;
+    function moveItem(visibleIdx, delta) {
+      const targetVisIdx = visibleIdx + delta;
+      if (targetVisIdx < 0 || targetVisIdx >= visibleItems.length) return;
+      const fromId = visibleItems[visibleIdx].item.id;
+      const toId = visibleItems[targetVisIdx].item.id;
       const ids = rawItems.map((x) => x.item.id);
-      const [moved] = ids.splice(index, 1);
-      ids.splice(target, 0, moved);
+      const fromRawIdx = ids.indexOf(fromId);
+      const toRawIdx = ids.indexOf(toId);
+      if (fromRawIdx < 0 || toRawIdx < 0) return;
+      const [moved] = ids.splice(fromRawIdx, 1);
+      ids.splice(toRawIdx, 0, moved);
       store.updateConfig({ itemOrder: ids }).catch(() => {});
     }
 
@@ -234,13 +258,14 @@ export function createSettingsPanelComponent(React, store) {
               'select',
               {
                 className: 'dsh-q-select',
+                'aria-label': '显示位置',
                 value: cfg.placement || 'corner',
                 disabled: snap.saving,
                 onChange: (e) => store.updateConfig({ placement: e.target.value }).catch(() => {}),
               },
-              h('option', { value: 'sidebar' }, '左侧栏'),
-              h('option', { value: 'bottom' }, '底部状态栏'),
-              h('option', { value: 'corner' }, '右下角浮窗'),
+              h('option', { value: 'sidebar' }, '侧栏'),
+              h('option', { value: 'bottom' }, '底栏'),
+              h('option', { value: 'corner' }, '浮窗'),
               h('option', { value: 'off' }, '隐藏'),
             ),
           ),
@@ -252,12 +277,13 @@ export function createSettingsPanelComponent(React, store) {
               'div',
               { className: 'dsh-q-row-meta' },
               h('div', { className: 'dsh-q-row-title' }, '显示方式'),
-              h('div', { className: 'dsh-q-row-desc' }, '圆环进度条默认显示剩余比例，也可切换为已用比例'),
+              h('div', { className: 'dsh-q-row-desc' }, '选择额度比例的显示方式'),
             ),
             h(
               'select',
               {
                 className: 'dsh-q-select',
+                'aria-label': '显示方式',
                 value: displayMode,
                 disabled: snap.saving,
                 onChange: (e) => store.updateConfig({ displayMode: e.target.value }).catch(() => {}),
@@ -274,7 +300,7 @@ export function createSettingsPanelComponent(React, store) {
               'div',
               { className: 'dsh-q-row-meta' },
               h('div', { className: 'dsh-q-row-title' }, '会话完成后刷新'),
-              h('div', { className: 'dsh-q-row-desc' }, '每次对话完成后自动刷新本次所用模型的额度'),
+              h('div', { className: 'dsh-q-row-desc' }, '每次会话完成后刷新所用模型的额度'),
             ),
             h(PillSwitch, {
               checked: cfg.autoRefreshOnTurnEnd !== false,
@@ -291,12 +317,13 @@ export function createSettingsPanelComponent(React, store) {
               'div',
               { className: 'dsh-q-row-meta' },
               h('div', { className: 'dsh-q-row-title' }, '定时刷新'),
-              h('div', { className: 'dsh-q-row-desc' }, '按固定间隔自动同步已启用数据源的额度'),
+              h('div', { className: 'dsh-q-row-desc' }, '按固定间隔刷新已勾选额度项所属数据源'),
             ),
             h(
               'select',
               {
                 className: 'dsh-q-select',
+                'aria-label': '定时刷新',
                 value: normalizeIntervalOption(cfg.refreshIntervalMinutes ?? 15),
                 disabled: snap.saving,
                 onChange: (e) =>
@@ -308,7 +335,7 @@ export function createSettingsPanelComponent(React, store) {
         ),
       ),
 
-      // Group 2: Fine-grained item & window picker + inline alias editing + live quota preview
+      // Group 2: Quota items & windows (defaults to checked items, expandable to all)
       h(
         'section',
         { className: 'dsh-q-group' },
@@ -318,8 +345,8 @@ export function createSettingsPanelComponent(React, store) {
           h(
             'div',
             { className: 'dsh-q-group-head-left' },
-            h('h3', { className: 'dsh-q-group-title' }, '展示项与窗口'),
-            h('span', { className: 'dsh-q-group-sub' }, '勾选要显示的展示项与时间窗口、设置别名和排序'),
+            h('h3', { className: 'dsh-q-group-title' }, '额度项'),
+            h('span', { className: 'dsh-q-group-sub' }, '勾选要在面板显示的额度项与窗口，支持编辑别名和排序'),
           ),
           enabledCount > 0
             ? h(
@@ -331,7 +358,7 @@ export function createSettingsPanelComponent(React, store) {
                   onClick: () => store.refresh(undefined, true).catch(() => {}),
                 },
                 RefreshIcon(React, anyRefreshing, 12),
-                h('span', null, anyRefreshing ? '刷新中…' : '立即刷新'),
+                h('span', null, anyRefreshing ? '刷新中…' : '刷新额度'),
               )
             : null,
         ),
@@ -339,15 +366,66 @@ export function createSettingsPanelComponent(React, store) {
           'div',
           { className: 'dsh-q-card' },
           rawItems.length === 0 && emptySources.length === 0
-            ? h('div', { className: 'dsh-q-empty-row' }, '尚未启用数据源，请先在下方启用。')
+            ? h('div', { className: 'dsh-q-empty-row' }, '请先在下方启用数据源')
             : [
-                ...rawItems.map(({ sourceId, sourceBadge, item }, idx) => {
+                rawItems.length > 0
+                  ? h(
+                      'div',
+                      {
+                        key: 'items-summary',
+                        className: `dsh-q-setting-row${canToggleItems ? ' dsh-q-summary-expandable' : ''}`,
+                        onClick: canToggleItems ? () => setShowAllItems((v) => !v) : undefined,
+                      },
+                      h(
+                        'div',
+                        { className: 'dsh-q-row-meta' },
+                        h('div', { className: 'dsh-q-row-title' }, `已勾选 ${checkedItemsCount} / ${rawItems.length} 个额度项`),
+                        h(
+                          'div',
+                          { className: 'dsh-q-row-desc' },
+                          !canToggleItems
+                            ? '全部额度项均已勾选'
+                            : showAllItems
+                              ? '当前显示全部额度项'
+                              : checkedItemsCount > 0
+                                ? '当前仅显示已勾选额度项，展开可管理全部'
+                                : '点击展开选择要显示的额度项',
+                        ),
+                      ),
+                      canToggleItems
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'dsh-q-btn',
+                              'aria-expanded': showAllItems ? 'true' : 'false',
+                              onClick: (e) => {
+                                e.stopPropagation();
+                                setShowAllItems((v) => !v);
+                              },
+                            },
+                            h('span', null, itemToggleLabel),
+                            h(
+                              'span',
+                              { className: `dsh-q-chevron${showAllItems ? ' dsh-q-chevron-open' : ''}` },
+                              ChevronIcon(React, 'down', 12),
+                            ),
+                          )
+                        : null,
+                    )
+                  : null,
+                ...visibleItems.map(({ sourceId, sourceBadge, item }, visibleIdx) => {
                   const visible = !hiddenItems.has(item.id);
                   const windows = item.windows || [];
                   const shownName = displayNameOfItem(item, aliases, false);
                   const hasAlias = Boolean(aliases[item.id]);
                   const showBadge = shouldShowSourceBadge(sourceId, shownName, sourceBadge, hasAlias);
                   const isEditingAlias = editingAliasId === item.id;
+                  const itemRefreshing = refreshingSet.has(sourceId);
+                  const refreshTitle =
+                    showBadge && sourceBadge
+                      ? `刷新数据源：${sourceBadge}`
+                      : `刷新 ${shownName} 额度`;
 
                   return h(
                     'div',
@@ -359,50 +437,68 @@ export function createSettingsPanelComponent(React, store) {
                         'div',
                         { style: { display: 'inline-flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' } },
                         h(
-                          'label',
-                          { className: 'dsh-q-toggle' },
-                          h('input', {
-                            type: 'checkbox',
-                            checked: visible,
-                            disabled: snap.saving,
-                            onChange: (e) => toggleItemVisibility(item.id, e.target.checked),
-                          }),
-                          isEditingAlias
-                            ? null
-                            : h(
-                                'span',
-                                {
-                                  style: { fontWeight: 500 },
-                                  onDoubleClick: (e) => {
-                                    e.preventDefault();
-                                    startAliasEdit(item.id);
+                          'span',
+                          { style: { display: 'inline-flex', alignItems: 'center', gap: '4px' } },
+                          h(
+                            'label',
+                            { className: 'dsh-q-toggle' },
+                            h('input', {
+                              type: 'checkbox',
+                              checked: visible,
+                              disabled: snap.saving,
+                              onChange: (e) => toggleItemVisibility(item.id, e.target.checked),
+                            }),
+                            isEditingAlias
+                              ? null
+                              : h(
+                                  'span',
+                                  {
+                                    style: { fontWeight: 500 },
+                                    onDoubleClick: (e) => {
+                                      e.preventDefault();
+                                      startAliasEdit(item.id);
+                                    },
                                   },
+                                  shownName,
+                                ),
+                          ),
+                          isEditingAlias
+                            ? h('input', {
+                                type: 'text',
+                                className: 'dsh-q-alias-input',
+                                placeholder: '输入别名，留空恢复默认',
+                                maxLength: 60,
+                                autoFocus: true,
+                                value: aliasDraft,
+                                title: '显示在面板上的名称，回车保存，留空恢复默认',
+                                onChange: (e) => setAliasDraft(e.target.value),
+                                onBlur: () => commitAlias(item.id),
+                                onKeyDown: (e) => {
+                                  if (e.key === 'Enter') {
+                                    e.currentTarget.blur();
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    cancelAliasEdit();
+                                  }
                                 },
-                                shownName,
-                              ),
-                        ),
-                        isEditingAlias
-                          ? h('input', {
-                              type: 'text',
-                              className: 'dsh-q-alias-input',
-                              placeholder: '输入别名，留空恢复默认',
-                              maxLength: 60,
-                              autoFocus: true,
-                              value: aliasDraft,
-                              title: '用以显示在面板上的名称，回车保存，留空恢复默认',
-                              onChange: (e) => setAliasDraft(e.target.value),
-                              onBlur: () => commitAlias(item.id),
-                              onKeyDown: (e) => {
-                                if (e.key === 'Enter') {
-                                  e.currentTarget.blur();
-                                } else if (e.key === 'Escape') {
-                                  e.preventDefault();
-                                  cancelAliasEdit();
-                                }
+                              })
+                            : null,
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'dsh-q-icon-btn',
+                              title: isEditingAlias ? '取消编辑别名' : '编辑别名',
+                              'aria-label': isEditingAlias ? '取消编辑别名' : `编辑 ${shownName} 别名`,
+                              disabled: snap.saving,
+                              onMouseDown: (e) => {
+                                if (isEditingAlias) e.preventDefault();
                               },
-                            })
-                          : null,
-                        showBadge && sourceBadge ? h('span', { className: 'dsh-q-pill' }, sourceBadge) : null,
+                              onClick: () => (isEditingAlias ? cancelAliasEdit() : startAliasEdit(item.id)),
+                            },
+                            isEditingAlias ? CloseIcon(React, 12) : EditIcon(React, 12),
+                          ),
+                        ),
                         hasAlias && !isEditingAlias
                           ? h(
                               'span',
@@ -410,6 +506,7 @@ export function createSettingsPanelComponent(React, store) {
                               `(${item.groupLabel || item.shortLabel})`,
                             )
                           : null,
+                        showBadge && sourceBadge ? h('span', { className: 'dsh-q-pill' }, sourceBadge) : null,
                       ),
                       h(
                         'div',
@@ -419,11 +516,12 @@ export function createSettingsPanelComponent(React, store) {
                           {
                             type: 'button',
                             className: 'dsh-q-icon-btn',
-                            title: isEditingAlias ? '取消编辑' : '自定义别名',
-                            disabled: snap.saving,
-                            onClick: () => (isEditingAlias ? cancelAliasEdit() : startAliasEdit(item.id)),
+                            title: refreshTitle,
+                            'aria-label': refreshTitle,
+                            disabled: itemRefreshing,
+                            onClick: () => store.refresh([sourceId], true).catch(() => {}),
                           },
-                          EditIcon(React, 12),
+                          RefreshIcon(React, itemRefreshing, 12),
                         ),
                         h(
                           'button',
@@ -431,8 +529,8 @@ export function createSettingsPanelComponent(React, store) {
                             type: 'button',
                             className: 'dsh-q-icon-btn',
                             title: '上移',
-                            disabled: idx === 0 || snap.saving,
-                            onClick: () => moveItem(idx, -1),
+                            disabled: visibleIdx === 0 || snap.saving,
+                            onClick: () => moveItem(visibleIdx, -1),
                           },
                           ArrowUpIcon(React, 12),
                         ),
@@ -442,8 +540,8 @@ export function createSettingsPanelComponent(React, store) {
                             type: 'button',
                             className: 'dsh-q-icon-btn',
                             title: '下移',
-                            disabled: idx === rawItems.length - 1 || snap.saving,
-                            onClick: () => moveItem(idx, 1),
+                            disabled: visibleIdx === visibleItems.length - 1 || snap.saving,
+                            onClick: () => moveItem(visibleIdx, 1),
                           },
                           ArrowDownIcon(React, 12),
                         ),
@@ -495,8 +593,8 @@ export function createSettingsPanelComponent(React, store) {
                               src.status === 'error' ? 'dsh-q-prov-desc dsh-q-status-err' : 'dsh-q-prov-desc',
                           },
                           src.isRefreshing
-                            ? '正在拉取额度数据…'
-                            : src.message || (src.status === 'unconfigured' ? '尚未配置凭据，请在下方配置' : '暂无可展示额度项'),
+                            ? '刷新中…'
+                            : src.message || (src.status === 'unconfigured' ? '未配置凭据，请在下方配置' : '暂无额度数据'),
                         ),
                       ),
                       h(
@@ -504,7 +602,7 @@ export function createSettingsPanelComponent(React, store) {
                         {
                           type: 'button',
                           className: 'dsh-q-icon-btn',
-                          title: `刷新来源：${src.sourceBadge || src.label}`,
+                          title: `刷新数据源：${src.sourceBadge || src.label}`,
                           disabled: src.isRefreshing,
                           onClick: () => store.refresh([src.sourceId], true).catch(() => {}),
                         },
@@ -517,7 +615,7 @@ export function createSettingsPanelComponent(React, store) {
         ),
       ),
 
-      // Group 3: Data Sources & Credentials (enabled/ready first; defaults to enabled items, expandable to all)
+      // Group 3: Data Sources & Credentials (enabled/configured first; defaults to enabled items, expandable to all)
       h(
         'section',
         { className: 'dsh-q-group' },
@@ -528,7 +626,7 @@ export function createSettingsPanelComponent(React, store) {
             'div',
             { className: 'dsh-q-group-head-left' },
             h('h3', { className: 'dsh-q-group-title' }, '数据源'),
-            h('span', { className: 'dsh-q-group-sub' }, '默认复用 DSH 凭据库，也可手动配置凭据'),
+            h('span', { className: 'dsh-q-group-sub' }, '默认复用 DSH 凭据库，也可配置独立凭据'),
           ),
         ),
         h(
@@ -547,11 +645,13 @@ export function createSettingsPanelComponent(React, store) {
               h(
                 'div',
                 { className: 'dsh-q-row-desc' },
-                showAllProviders
-                  ? '已启用与已识别凭据的数据源优先置顶'
-                  : enabledCount > 0
-                    ? '当前仅展示已启用数据源，展开可添加其他数据源'
-                    : '点击右侧按钮选择要启用的数据源',
+                !canToggleProviders
+                  ? '全部数据源均已启用'
+                  : showAllProviders
+                    ? '已启用与已配置凭据的数据源优先置顶'
+                    : enabledCount > 0
+                      ? '当前仅显示已启用数据源，展开可添加其他数据源'
+                      : '点击展开选择要启用的数据源',
               ),
             ),
             canToggleProviders
@@ -578,7 +678,8 @@ export function createSettingsPanelComponent(React, store) {
 
           ...visibleProviders.map((prov) => {
             const isEditing = editingId === prov.id;
-            const cred = prov.credential || { configured: false, source: 'none', isPluginManaged: false, mask: '' };
+            const cred = prov.credential || { configured: false, source: 'none', ref: '', isPluginManaged: false };
+            const credBadge = describeCredentialBadge(cred);
             const canConfigure = Boolean(prov.pluginCredentialRef || prov.hasBaseUrl);
             const hasManualCred = Boolean(cred.isPluginManaged && prov.pluginCredentialRef);
 
@@ -595,7 +696,7 @@ export function createSettingsPanelComponent(React, store) {
                     'div',
                     { className: 'dsh-q-row-title' },
                     h('span', null, prov.label),
-                    h('span', { className: 'dsh-q-pill' }, describeCredentialBadge(cred)),
+                    h('span', { className: 'dsh-q-pill', title: credBadge }, credBadge),
                   ),
                   h('div', { className: 'dsh-q-prov-desc' }, prov.description),
                 ),
@@ -641,7 +742,7 @@ export function createSettingsPanelComponent(React, store) {
                       ? h('input', {
                           type: 'password',
                           className: 'dsh-q-input',
-                          placeholder: '输入专属 API Key / OAuth Token（安全存入 DSH 凭据库）',
+                          placeholder: `输入独立 API Key / Token（保存为 ${prov.pluginCredentialRef}）`,
                           value: secretInput,
                           onChange: (e) => setSecretInput(e.target.value),
                         })
@@ -668,7 +769,7 @@ export function createSettingsPanelComponent(React, store) {
                               setEditingId(null);
                             },
                           },
-                          '清除自填凭据',
+                          '清除独立凭据',
                         )
                       : null,
                   )

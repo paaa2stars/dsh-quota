@@ -58,14 +58,23 @@ export async function resolveRef(ctx, refName) {
  * Resolve the credential for a given quota provider ID.
  * Returns `{ value, source, ref?, extra? }` or `null`.
  */
-export async function resolveProviderCredential(ctx, providerId) {
+export async function resolveProviderCredential(ctx, providerId, { extraRefs = [] } = {}) {
   const meta = PROVIDER_BY_ID[providerId];
   if (!meta) return null;
 
   const refs = [];
   if (meta.pluginCredentialRef) refs.push(meta.pluginCredentialRef);
   if (meta.legacyPluginCredentialRef) refs.push(meta.legacyPluginCredentialRef);
-  if (Array.isArray(meta.credentialRefs)) refs.push(...meta.credentialRefs);
+  if (Array.isArray(extraRefs)) {
+    for (const ref of extraRefs) {
+      if (typeof ref === 'string' && ref && !refs.includes(ref)) refs.push(ref);
+    }
+  }
+  if (Array.isArray(meta.credentialRefs)) {
+    for (const ref of meta.credentialRefs) {
+      if (!refs.includes(ref)) refs.push(ref);
+    }
+  }
 
   for (const ref of refs) {
     const hit = await resolveRef(ctx, ref);
@@ -83,13 +92,15 @@ export async function resolveProviderCredential(ctx, providerId) {
     const envUrl = String(process.env.ANTHROPIC_BASE_URL || '').trim().replace(/\/$/, '');
     if (envUrl === 'https://open.bigmodel.cn/api/anthropic' || envUrl === 'https://api.z.ai/api/anthropic') {
       const tok = cleanSecret(process.env.ANTHROPIC_AUTH_TOKEN);
-      if (tok) return { value: tok, source: 'env', origin: new URL(envUrl).origin };
+      if (tok) return { value: tok, ref: 'ANTHROPIC_AUTH_TOKEN', source: 'env', origin: new URL(envUrl).origin };
     }
     const claudeSettings = readJsonSmall(join(homedir(), '.claude', 'settings.json'));
     const cfgUrl = String(claudeSettings?.env?.ANTHROPIC_BASE_URL || '').trim().replace(/\/$/, '');
     if (cfgUrl === 'https://open.bigmodel.cn/api/anthropic' || cfgUrl === 'https://api.z.ai/api/anthropic') {
       const tok = cleanSecret(claudeSettings?.env?.ANTHROPIC_AUTH_TOKEN);
-      if (tok) return { value: tok, source: 'claude-settings', origin: new URL(cfgUrl).origin };
+      if (tok) {
+        return { value: tok, ref: 'ANTHROPIC_AUTH_TOKEN', source: 'claude-settings', origin: new URL(cfgUrl).origin };
+      }
     }
   }
 
@@ -98,7 +109,7 @@ export async function resolveProviderCredential(ctx, providerId) {
     const tok = cleanSecret(
       claudeCreds?.claudeAiOauth?.accessToken ?? claudeCreds?.oauth?.accessToken ?? claudeCreds?.accessToken,
     );
-    if (tok) return { value: tok, source: 'claude-cli' };
+    if (tok) return { value: tok, ref: '~/.claude/.credentials.json', source: 'claude-cli' };
   }
 
   if (providerId === 'codex') {
@@ -112,6 +123,7 @@ export async function resolveProviderCredential(ctx, providerId) {
         if (tok) {
           return {
             value: tok,
+            ref: 'llm-pi-ai:openai-codex',
             source: 'dsh-pi-ai',
             accountId: cleanSecret(grant?.accountId),
             expires: grant?.expires,
@@ -127,6 +139,7 @@ export async function resolveProviderCredential(ctx, providerId) {
     if (tok) {
       return {
         value: tok,
+        ref: '~/.codex/auth.json',
         source: 'codex-cli',
         accountId: cleanSecret(codexAuth?.tokens?.account_id ?? codexAuth?.account_id),
       };
@@ -170,20 +183,18 @@ export async function saveProviderCredential(ctx, providerId, value) {
 }
 
 /**
- * Return non-sensitive credential status for UI display (never leaks secret values).
+ * Return non-sensitive credential metadata (variable name / source) for UI display.
+ * Never exposes or masks secret values.
  */
-export async function describeProviderCredential(ctx, providerId) {
+export async function describeProviderCredential(ctx, providerId, options = {}) {
   const meta = PROVIDER_BY_ID[providerId];
-  if (!meta) return { configured: false, source: 'none', ref: '', isPluginManaged: false, mask: '' };
+  if (!meta) return { configured: false, source: 'none', ref: '', isPluginManaged: false };
   if (providerId === 'agy-link') {
-    return { configured: true, source: 'local-pool', ref: '', isPluginManaged: false, mask: '' };
+    return { configured: true, source: 'local-pool', ref: '', isPluginManaged: false };
   }
 
-  const resolved = await resolveProviderCredential(ctx, providerId);
-  if (!resolved) return { configured: false, source: 'none', ref: '', isPluginManaged: false, mask: '' };
-  const val = resolved.value;
-  const mask =
-    val.length >= 10 ? `${val.slice(0, 4)}…${val.slice(-4)}` : val.length >= 4 ? `…${val.slice(-2)}` : '••••';
+  const resolved = await resolveProviderCredential(ctx, providerId, options);
+  if (!resolved) return { configured: false, source: 'none', ref: '', isPluginManaged: false };
   const isPluginManaged = Boolean(
     resolved.ref &&
       (resolved.ref === meta.pluginCredentialRef || resolved.ref === meta.legacyPluginCredentialRef),
@@ -193,6 +204,5 @@ export async function describeProviderCredential(ctx, providerId) {
     source: resolved.source || 'configured',
     ref: resolved.ref || '',
     isPluginManaged,
-    mask,
   };
 }
