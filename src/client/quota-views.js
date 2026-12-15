@@ -12,8 +12,8 @@
 
 import {
   displayPct,
-  formatCountdownClient,
   formatRelativeTime,
+  formatResetLabel,
   healthLevelOfWindow,
   mostUrgentWindowOf,
   selectVisibleEntries,
@@ -509,7 +509,7 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
 
 /**
  * 3. Horizontally Scrollable Bottom Status Bar (`placement === 'bottom'`).
- * - 22px crisp rings with pure integer inside + window tag & countdown
+ * - 24px crisp rings with pure integer inside + two-line window tag & reset countdown
  * - Clicking a chip opens ONLY that item's detail card directly above it (clamped within viewport)
  * - `⋯` icon opens quick options (显示位置 / 显示方式); Gear icon opens "设置 → 模型额度" directly
  */
@@ -749,12 +749,19 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                           const pct = displayPct(win, displayMode);
                           const level = healthLevelOfWindow(win);
                           const tag = shortWindowTag(win);
-                          const cd = formatCountdownClient(win.resetsAt, nowMs);
+                          const resetLabel = formatResetLabel(win.resetsAt, nowMs);
                           if (pct === null) {
                             return h(
                               'span',
                               { key: win.id, className: 'dsh-q-chip-win' },
-                              h('span', { className: 'dsh-q-chip-val' }, win.text || '—'),
+                              h(
+                                'span',
+                                { className: 'dsh-q-chip-win-meta' },
+                                h('span', { className: 'dsh-q-chip-val' }, win.text || '—'),
+                                resetLabel
+                                  ? h('span', { className: 'dsh-q-chip-win-reset' }, resetLabel)
+                                  : null,
+                              ),
                             );
                           }
                           return h(
@@ -763,11 +770,18 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                             RingGauge(React, {
                               percent: pct,
                               level,
-                              size: 22,
-                              strokeWidth: 2.0,
+                              size: 24,
+                              strokeWidth: 2.2,
                               showNumber: true,
                             }),
-                            h('span', { className: 'dsh-q-chip-tag' }, cd ? `${tag} ${cd}` : tag),
+                            h(
+                              'span',
+                              { className: 'dsh-q-chip-win-meta' },
+                              h('span', { className: 'dsh-q-chip-win-tag' }, tag),
+                              resetLabel
+                                ? h('span', { className: 'dsh-q-chip-win-reset' }, resetLabel)
+                                : null,
+                            ),
                           );
                         }),
                       ),
