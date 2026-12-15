@@ -217,8 +217,17 @@ export function renderWindowChips(
           Tag,
           chipProps,
           checkboxNode,
-          h('span', { className: 'dsh-mq-win-tag' }, win.label || tag),
-          h('span', { className: 'dsh-mq-win-val' }, win.text || '—'),
+          h(
+            'div',
+            { className: 'dsh-mq-win-info' },
+            h(
+              'div',
+              { className: 'dsh-mq-win-line1' },
+              h('span', { className: 'dsh-mq-win-tag' }, win.label || tag),
+              h('span', { className: 'dsh-mq-win-val' }, win.text || '—'),
+            ),
+            resetLabel ? h('div', { className: 'dsh-mq-win-line2' }, resetLabel) : null,
+          ),
         );
       }
 

@@ -22,7 +22,7 @@ import {
 import { QuotaConfigStore } from '../src/host/store.js';
 import { QuotaManager } from '../src/host/manager.js';
 import { API_PREFIX, createApiHandler } from '../src/host/routes.js';
-import { openModelQuotaSettings, shortWindowTag } from '../src/client/api.js';
+import { displayPct, healthLevelOfWindow, openModelQuotaSettings, shortWindowTag } from '../src/client/api.js';
 
 function createMockHostCtx({ dshHome, credentials = {}, loaderEntries = [] } = {}) {
   const listeners = new Map();
@@ -453,6 +453,33 @@ test('shortWindowTag preserves full model names and openModelQuotaSettings uses 
   };
   assert.equal(openModelQuotaSettings(null, fakeSlots), true);
   assert.equal(openedSection, 'model-quota');
+});
+
+test('client displayPct & healthLevelOfWindow derive ring percentage from ratio text fallback (e.g. 0 / 12000)', () => {
+  // Even when a host snapshot omits usedPercent (e.g. ZCode 5h reset to 0 / 12000), client still renders 100% ring.
+  const zcodeResetWin = { id: '5-hours', label: '5 hours', text: '0 / 12000', resetsAt: '' };
+  assert.equal(displayPct(zcodeResetWin, 'remaining'), 100);
+  assert.equal(displayPct(zcodeResetWin, 'used'), 0);
+  assert.equal(healthLevelOfWindow(zcodeResetWin), 'high');
+
+  const partialWin = { id: '5-hours', label: '5 hours', text: '9,600 / 12,000', resetsAt: '' };
+  assert.equal(displayPct(partialWin, 'remaining'), 20);
+  assert.equal(displayPct(partialWin, 'used'), 80);
+  assert.equal(healthLevelOfWindow(partialWin), 'warn');
+
+  // Non-ratio currency balance stays text-only
+  const balanceWin = { id: 'balance', label: '余额', text: '¥18.50', resetsAt: '' };
+  assert.equal(displayPct(balanceWin, 'remaining'), null);
+  assert.equal(healthLevelOfWindow(balanceWin), 'neutral');
+});
+
+test('built lib/index.js is a self-contained ESM bundle exporting the Cordis host plugin', async () => {
+  const hostMod = await import('../lib/index.js');
+  assert.equal(hostMod.name, 'dsh-model-quota');
+  assert.ok(Array.isArray(hostMod.inject));
+  assert.equal(typeof hostMod.apply, 'function');
+  assert.equal(hostMod.default?.name, 'dsh-model-quota');
+  assert.equal(typeof hostMod.default?.apply, 'function');
 });
 
 test('built lib/client.js loads via window.__ModuleLoader__ and mounts shell.bottom & settings.models.footer', () => {

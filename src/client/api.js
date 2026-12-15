@@ -141,9 +141,31 @@ export function shortWindowTag(win) {
   return label || id;
 }
 
+export function parseRatioPercent(text) {
+  if (typeof text !== 'string') return null;
+  const m = text.trim().match(/^([\d,.]+)\s*\/\s*([\d,.]+)$/);
+  if (!m) return null;
+  const used = Number(m[1].replace(/,/g, ''));
+  const limit = Number(m[2].replace(/,/g, ''));
+  if (!Number.isFinite(used) || !Number.isFinite(limit) || limit <= 0) return null;
+  return Math.max(0, Math.min(100, (used / limit) * 100));
+}
+
+export function resolveUsedPercent(win) {
+  if (!win) return null;
+  if (typeof win.usedPercent === 'number' && Number.isFinite(win.usedPercent)) {
+    return Math.max(0, Math.min(100, win.usedPercent));
+  }
+  if (typeof win.remainingPercent === 'number' && Number.isFinite(win.remainingPercent)) {
+    return Math.max(0, Math.min(100, 100 - win.remainingPercent));
+  }
+  return parseRatioPercent(win.text);
+}
+
 export function healthLevelOfWindow(win) {
-  if (!win || typeof win.usedPercent !== 'number' || !Number.isFinite(win.usedPercent)) return 'neutral';
-  const rem = 100 - win.usedPercent;
+  const used = resolveUsedPercent(win);
+  if (used === null) return 'neutral';
+  const rem = 100 - used;
   if (rem <= 15) return 'danger';
   if (rem <= 30) return 'warn';
   if (rem <= 50) return 'mid';
@@ -166,8 +188,14 @@ export function ringColorOfLevel(level) {
 }
 
 export function displayPct(win, displayMode) {
-  if (!win || typeof win.usedPercent !== 'number' || !Number.isFinite(win.usedPercent)) return null;
-  const val = displayMode === 'used' ? win.usedPercent : (win.remainingPercent ?? 100 - win.usedPercent);
+  const used = resolveUsedPercent(win);
+  if (used === null) return null;
+  const val =
+    displayMode === 'used'
+      ? used
+      : typeof win?.remainingPercent === 'number' && Number.isFinite(win.remainingPercent)
+        ? win.remainingPercent
+        : 100 - used;
   return Math.round(Math.max(0, Math.min(100, val)));
 }
 

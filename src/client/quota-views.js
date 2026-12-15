@@ -145,7 +145,7 @@ export function createCornerWidgetComponent(React, store) {
       const previewRings = items
         .slice(0, 4)
         .map((entry) => {
-          const win = entry.item.windows?.find((w) => typeof w.usedPercent === 'number');
+          const win = entry.item.windows?.find((w) => displayPct(w, displayMode) !== null);
           if (!win) return null;
           return RingGauge(React, {
             percent: displayPct(win, displayMode),
