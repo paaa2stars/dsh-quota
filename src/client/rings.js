@@ -8,7 +8,6 @@ import {
   formatResetLabel,
   healthLevelOfWindow,
   ringColorOfLevel,
-  shortWindowTag,
 } from './api.js';
 
 export function RefreshIcon(React, spinning, size = 13) {
@@ -273,11 +272,10 @@ export function renderWindowChips(
     (windows || []).map((win) => {
       const pct = displayPct(win, displayMode);
       const level = healthLevelOfWindow(win);
-      const tag = shortWindowTag(win);
       const fullLabel = displayWindowLabel(win);
       const resetLabel = formatResetLabel(win.resetsAt, nowMs);
       const tooltip = [
-        fullLabel || tag,
+        fullLabel,
         pct !== null ? `${pct}%` : '',
         win.text || '',
         resetLabel,
@@ -316,7 +314,7 @@ export function renderWindowChips(
             h(
               'div',
               { className: 'dsh-q-win-line1' },
-              h('span', { className: 'dsh-q-win-tag' }, fullLabel || tag),
+              h('span', { className: 'dsh-q-win-tag' }, fullLabel),
               h('span', { className: 'dsh-q-win-val' }, win.text || '—'),
             ),
             resetLabel ? h('div', { className: 'dsh-q-win-line2' }, resetLabel) : null,
@@ -341,7 +339,7 @@ export function renderWindowChips(
         h(
           'div',
           { className: 'dsh-q-win-info' },
-          h('div', { className: 'dsh-q-win-tag-strong' }, tag),
+          h('div', { className: 'dsh-q-win-tag-strong' }, fullLabel),
           subText ? h('div', { className: 'dsh-q-win-line2' }, subText) : null,
         ),
       );

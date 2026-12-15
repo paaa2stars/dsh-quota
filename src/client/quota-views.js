@@ -12,6 +12,7 @@
 
 import {
   displayPct,
+  displayWindowLabel,
   formatRelativeTime,
   formatResetLabel,
   healthLevelOfWindow,
@@ -205,7 +206,7 @@ export function createCornerWidgetComponent(React, store) {
             size: 14,
             strokeWidth: 2.2,
             showNumber: false,
-            title: `${entry.displayShortName} ${shortWindowTag(win)} ${displayPct(win, displayMode)}%`,
+            title: `${entry.displayShortName} ${displayWindowLabel(win)} ${displayPct(win, displayMode)}%`,
           }),
         );
 

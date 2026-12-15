@@ -57,13 +57,13 @@ export function parseZaiResponse(data) {
       if (!Number.isFinite(pct)) continue;
       const resetsAt = normalizeResetAt(item.nextResetTime);
       const unit = num(item.unit);
-      if (unit === 3 && !five) five = makePctWindow('5h', '5小时', pct, resetsAt);
+      if (unit === 3 && !five) five = makePctWindow('5h', '5小时额度', pct, resetsAt);
       else if (unit === 6 && !weekly) weekly = makePctWindow('7d', '周额度', pct, resetsAt);
       else rest.push({ pct, resetsAt, ms: Number(item.nextResetTime) || 0 });
     }
     rest.sort((a, b) => a.ms - b.ms);
     for (const r of rest) {
-      if (!five) five = makePctWindow('5h', '5小时', r.pct, r.resetsAt);
+      if (!five) five = makePctWindow('5h', '5小时额度', r.pct, r.resetsAt);
       else if (!weekly) weekly = makePctWindow('7d', '周额度', r.pct, r.resetsAt);
     }
     if (five) windows.push(five);
@@ -84,7 +84,7 @@ export function parseZaiResponse(data) {
       if (pct === null || !Number.isFinite(pct)) continue;
       const spanMs = Number(plan.period_end) * 1000 - Date.now();
       const isWeekly = Number.isFinite(spanMs) && spanMs > 24 * 3600_000;
-      const win = makePctWindow(isWeekly ? '7d' : '5h', isWeekly ? '周额度' : '5小时', pct, plan.period_end);
+      const win = makePctWindow(isWeekly ? '7d' : '5h', isWeekly ? '周额度' : '5小时额度', pct, plan.period_end);
       if (win) windows.push(win);
     }
   }
@@ -121,7 +121,7 @@ export function parseKimiUsageResponse(data) {
 
   const usages = quota.usages && typeof quota.usages === 'object' && !Array.isArray(quota.usages) ? quota.usages : {};
   const specs = [
-    ['5h', '5小时', ['limit_5h', 'limit5h']],
+    ['5h', '5小时额度', ['limit_5h', 'limit5h']],
     ['7d', '周额度', ['limit_7d', 'limit7d']],
     ['monthly', '月额度', ['limit_month_total', 'limitMonthTotal']],
   ];
@@ -137,7 +137,7 @@ export function parseKimiUsageResponse(data) {
       const unitRaw = String(row?.window?.timeUnit ?? '').toLowerCase().replace(/^time_unit_/, '');
       const label =
         unitRaw.startsWith('minute') && duration === 300
-          ? '5小时'
+          ? '5小时额度'
           : Number.isFinite(duration) && duration > 0
             ? `${duration}${unitRaw.slice(0, 1)}`
             : `窗口 ${i + 1}`;
@@ -164,8 +164,8 @@ export function parseKimiBalanceResponse(data) {
 export function parseAnthropicUsageResponse(data) {
   if (!data || typeof data !== 'object') return [];
   const labelMap = {
-    five_hour: ['5h', '5小时'],
-    seven_day: ['7d', '7天'],
+    five_hour: ['5h', '5小时额度'],
+    seven_day: ['7d', '周额度'],
     seven_day_sonnet: ['7d-sonnet', 'Sonnet 7天'],
     seven_day_opus: ['7d-opus', 'Opus 7天'],
   };
@@ -200,7 +200,7 @@ export function parseCodexUsageResponse(data, now = Date.now()) {
           : NaN;
     const win = makePctWindow(
       isFive ? '5h' : '7d',
-      isFive ? '5小时' : '7天',
+      isFive ? '5小时额度' : '周额度',
       pct,
       Number.isFinite(resetMs) ? new Date(resetMs).toISOString() : '',
     );
@@ -230,7 +230,7 @@ export function parseMiniMaxResponse(data) {
         ? ((total - remain) / total) * 100
         : NaN;
     if (Number.isFinite(pct)) {
-      const win = makePctWindow('5h', '5小时', pct, row.end_time ?? row.next_reset_time);
+      const win = makePctWindow('5h', '5小时额度', pct, row.end_time ?? row.next_reset_time);
       if (win) windows.push(win);
     }
   }
@@ -292,7 +292,7 @@ export function parseCommandCodeResponse(data) {
   const five = d.fiveHour ?? d.five_hour;
   if (five && typeof five === 'object') {
     const pct = normalizePercent(five.percent ?? five.usedPercent ?? five.utilization);
-    if (pct !== null) windows.push(makePctWindow('5h', '5小时', pct, five.resetsAt ?? five.resets_at));
+    if (pct !== null) windows.push(makePctWindow('5h', '5小时额度', pct, five.resetsAt ?? five.resets_at));
   }
   const week = d.weekly ?? d.seven_day;
   if (week && typeof week === 'object') {
@@ -311,8 +311,8 @@ export function parseClinePassResponse(data) {
   if (!d || typeof d !== 'object') return [];
   const windows = [];
   for (const [key, id, label] of [
-    ['fiveHour', '5h', '5小时'],
-    ['five_hour', '5h', '5小时'],
+    ['fiveHour', '5h', '5小时额度'],
+    ['five_hour', '5h', '5小时额度'],
     ['weekly', '7d', '周额度'],
     ['monthly', 'monthly', '月额度'],
   ]) {

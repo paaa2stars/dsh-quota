@@ -36,6 +36,7 @@ import {
   shortWindowTag,
   shouldShowSourceBadge,
 } from '../src/client/api.js';
+import { renderWindowChips } from '../src/client/rings.js';
 
 function createMockHostCtx({ dshHome, credentials = {}, loaderEntries = [] } = {}) {
   const listeners = new Map();
@@ -553,13 +554,44 @@ test('client helpers: displayShortName, badge deduplication, urgent window selec
   assert.equal(urgent.win.id, '7d');
   assert.equal(urgent.remaining, 12);
 
-  // 5. Window tags & localized display labels
+  // 5. Window tags (compact bar) & full localized labels (quota cards)
   assert.equal(shortWindowTag({ id: 'claude-opus-5-5', label: 'Claude Opus 5.5' }), 'Claude Opus 5.5');
   assert.equal(shortWindowTag({ id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' }), 'Gemini 4 Carbon');
   assert.equal(shortWindowTag({ id: '5h', label: '5 hours' }), '5小时');
+  assert.equal(shortWindowTag({ id: '5h', label: '5小时额度' }), '5小时');
   assert.equal(shortWindowTag({ id: '7d', label: '7 days' }), '周');
   assert.equal(shortWindowTag({ id: 'monthly', label: '月额度' }), '月');
+  assert.equal(displayWindowLabel({ id: '5h', label: '5 hours' }), '5小时额度');
+  assert.equal(displayWindowLabel({ id: '5-hours', label: '5小时' }), '5小时额度');
+  assert.equal(displayWindowLabel({ id: '7d', label: '7 days' }), '周额度');
+  assert.equal(displayWindowLabel({ id: '7d', label: '周' }), '周额度');
+  assert.equal(displayWindowLabel({ id: 'monthly', label: '月' }), '月额度');
+  assert.equal(displayWindowLabel({ id: 'monthly', label: 'Monthly' }), '月额度');
   assert.equal(displayWindowLabel({ id: 'credits', label: 'Credits' }), '积分');
+
+  // 5b. Quota card window chips render full localized labels ("5小时额度" / "周额度" / "月额度")
+  const fakeReact = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+  };
+  const chipTree = renderWindowChips(fakeReact, {
+    windows: [
+      { id: '5h', label: '5小时', remainingPercent: 80, usedPercent: 20, resetsAt: '' },
+      { id: '7d', label: '7 days', remainingPercent: 60, usedPercent: 40, resetsAt: '' },
+      { id: 'monthly', label: 'Monthly', remainingPercent: 50, usedPercent: 50, resetsAt: '' },
+    ],
+    displayMode: 'remaining',
+    nowMs: Date.now(),
+    compact: false,
+  });
+  const collectTagTexts = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (node.props?.className === 'dsh-q-win-tag-strong') {
+      out.push(node.children.join(''));
+    }
+    for (const child of node.children || []) collectTagTexts(child, out);
+    return out;
+  };
+  assert.deepEqual(collectTagTexts(chipTree), ['5小时额度', '周额度', '月额度']);
 
   // 6. Verify DSH SlotCore real shape: store is directly on entry.store (not entry.options.store)
   let openedSection = null;

@@ -58,7 +58,7 @@ export function parseAgyPoolPayload(payload) {
         const used = clampPercent(100 - remaining);
         windows.push({
           id: '5h',
-          label: '5小时',
+          label: '5小时额度',
           usedPercent: used,
           remainingPercent: remaining,
           resetsAt: normalizeResetAt(q.resetTime),
@@ -69,7 +69,7 @@ export function parseAgyPoolPayload(payload) {
         const used = clampPercent(100 - remaining);
         windows.push({
           id: '7d',
-          label: '7天',
+          label: '周额度',
           usedPercent: used,
           remainingPercent: remaining,
           resetsAt: normalizeResetAt(q.weeklyResetTime),
