@@ -1,0 +1,6 @@
+# dsh-model-quota bundle patch
+# Mounted automatically when installed into a DSH profile via `dsh plugin add`.
+- insert:
+    - id: model-quota
+      name: dsh-model-quota
+      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name === 'dsh-model-quota' && e.options.id !== 'model-quota' && !e.disabled)"

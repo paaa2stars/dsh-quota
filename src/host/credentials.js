@@ -1,0 +1,182 @@
+/**
+ * Safe credential resolver for dsh-model-quota.
+ *
+ * Resolution order per provider:
+ *   1. Plugin-specific DSH credential ref (`DSH_MODEL_QUOTA_*`) via `ctx.credentials`
+ *   2. Standard DSH credential refs (e.g. `ZAI_CODING_CN_API_KEY`, `MAGPIE_GATEWAY_KEY`) via `ctx.credentials`
+ *   3. `process.env` fallbacks
+ *   4. Well-known local CLI auth files (e.g. `~/.claude/.credentials.json`, `~/.claude/settings.json`, `~/.codex/auth.json`)
+ *
+ * Raw secrets are NEVER returned to the browser or written into `model-quota.json`.
+ */
+
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { PROVIDER_BY_ID } from '../shared/format.js';
+
+function cleanSecret(val) {
+  if (typeof val !== 'string') return '';
+  const s = val.trim();
+  if (!s || /[\r\n\u0000]/.test(s)) return '';
+  return s;
+}
+
+function readJsonSmall(filePath, maxBytes = 262144) {
+  try {
+    if (!existsSync(filePath)) return null;
+    const st = statSync(filePath);
+    if (!st.isFile() || st.size > maxBytes) return null;
+    return JSON.parse(readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolve a single credential ref via DSH's `ctx.credentials` or `process.env`.
+ */
+export async function resolveRef(ctx, refName) {
+  if (!refName) return null;
+  const creds = ctx?.get?.('credentials');
+  if (creds && typeof creds.resolve === 'function') {
+    try {
+      const hit = await creds.resolve(refName);
+      const val = cleanSecret(hit?.value);
+      if (val) return { value: val, ref: refName, source: hit.source || 'dsh-credentials' };
+    } catch {
+      // Fall through to env.
+    }
+  }
+  const envVal = cleanSecret(process.env[refName]);
+  if (envVal) return { value: envVal, ref: refName, source: 'env' };
+  return null;
+}
+
+/**
+ * Resolve the credential for a given quota provider ID.
+ * Returns `{ value, source, ref?, extra? }` or `null`.
+ */
+export async function resolveProviderCredential(ctx, providerId) {
+  const meta = PROVIDER_BY_ID[providerId];
+  if (!meta) return null;
+
+  const refs = [];
+  if (meta.pluginCredentialRef) refs.push(meta.pluginCredentialRef);
+  if (Array.isArray(meta.credentialRefs)) refs.push(...meta.credentialRefs);
+
+  for (const ref of refs) {
+    const hit = await resolveRef(ctx, ref);
+    if (hit) {
+      return {
+        ...hit,
+        ...(ref === 'ZAI_CODING_CN_API_KEY' ? { origin: 'https://open.bigmodel.cn' } : {}),
+      };
+    }
+  }
+
+  // Provider-specific ambient local auth files (read-only)
+  if (providerId === 'zai') {
+    // Check Z.ai Claude Code helper settings (~/.claude/settings.json)
+    const envUrl = String(process.env.ANTHROPIC_BASE_URL || '').trim().replace(/\/$/, '');
+    if (envUrl === 'https://open.bigmodel.cn/api/anthropic' || envUrl === 'https://api.z.ai/api/anthropic') {
+      const tok = cleanSecret(process.env.ANTHROPIC_AUTH_TOKEN);
+      if (tok) return { value: tok, source: 'env', origin: new URL(envUrl).origin };
+    }
+    const claudeSettings = readJsonSmall(join(homedir(), '.claude', 'settings.json'));
+    const cfgUrl = String(claudeSettings?.env?.ANTHROPIC_BASE_URL || '').trim().replace(/\/$/, '');
+    if (cfgUrl === 'https://open.bigmodel.cn/api/anthropic' || cfgUrl === 'https://api.z.ai/api/anthropic') {
+      const tok = cleanSecret(claudeSettings?.env?.ANTHROPIC_AUTH_TOKEN);
+      if (tok) return { value: tok, source: 'claude-settings', origin: new URL(cfgUrl).origin };
+    }
+  }
+
+  if (providerId === 'anthropic') {
+    const claudeCreds = readJsonSmall(join(homedir(), '.claude', '.credentials.json'));
+    const tok = cleanSecret(
+      claudeCreds?.claudeAiOauth?.accessToken ?? claudeCreds?.oauth?.accessToken ?? claudeCreds?.accessToken,
+    );
+    if (tok) return { value: tok, source: 'claude-cli' };
+  }
+
+  if (providerId === 'codex') {
+    // 1. DSH pi-ai OAuth record via ctx.credentials.readRecord
+    const creds = ctx?.get?.('credentials');
+    if (creds && typeof creds.readRecord === 'function') {
+      try {
+        const rec = await creds.readRecord('llm-pi-ai:openai-codex');
+        const grant = rec?.kind === 'grant' ? rec.payload : null;
+        const tok = cleanSecret(grant?.access);
+        if (tok) {
+          return {
+            value: tok,
+            source: 'dsh-pi-ai',
+            accountId: cleanSecret(grant?.accountId),
+            expires: grant?.expires,
+          };
+        }
+      } catch {
+        // Ignore if record key format differs.
+      }
+    }
+    // 2. Local ~/.codex/auth.json
+    const codexAuth = readJsonSmall(join(homedir(), '.codex', 'auth.json'));
+    const tok = cleanSecret(codexAuth?.tokens?.access_token ?? codexAuth?.access_token);
+    if (tok) {
+      return {
+        value: tok,
+        source: 'codex-cli',
+        accountId: cleanSecret(codexAuth?.tokens?.account_id ?? codexAuth?.account_id),
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Save or clear a provider's plugin-managed credential in DSH's writable credential store.
+ */
+export async function saveProviderCredential(ctx, providerId, value) {
+  const meta = PROVIDER_BY_ID[providerId];
+  const ref = meta?.pluginCredentialRef || meta?.credentialRefs?.[0];
+  if (!ref) throw new Error(`Provider ${providerId} does not accept a manual credential`);
+
+  const creds = ctx?.get?.('credentials');
+  if (!creds) throw new Error('DSH credentials service is unavailable');
+
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    if (typeof creds.unset === 'function') {
+      await creds.unset(ref);
+      return { configured: false, ref };
+    }
+    throw new Error('DSH credentials service does not support unset');
+  }
+  if (/[\r\n\u0000]/.test(trimmed)) {
+    throw new Error('Invalid characters in credential');
+  }
+  await creds.set(ref, trimmed);
+  return { configured: true, ref };
+}
+
+/**
+ * Return non-sensitive credential status for UI display (never leaks secret values).
+ */
+export async function describeProviderCredential(ctx, providerId) {
+  const meta = PROVIDER_BY_ID[providerId];
+  if (!meta) return { configured: false, source: 'none', mask: '' };
+  if (providerId === 'agy-link') return { configured: true, source: 'local-pool', mask: '' };
+
+  const resolved = await resolveProviderCredential(ctx, providerId);
+  if (!resolved) return { configured: false, source: 'none', mask: '' };
+  const val = resolved.value;
+  const mask =
+    val.length >= 10 ? `${val.slice(0, 4)}…${val.slice(-4)}` : val.length >= 4 ? `…${val.slice(-2)}` : '••••';
+  return {
+    configured: true,
+    source: resolved.source || 'configured',
+    ref: resolved.ref || '',
+    mask,
+  };
+}

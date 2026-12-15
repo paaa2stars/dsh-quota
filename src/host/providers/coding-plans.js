@@ -1,0 +1,559 @@
+/**
+ * Direct subscription & balance adapters for official model providers:
+ *   zai, kimi, anthropic, codex, minimax, deepseek, openrouter,
+ *   siliconflow, commandcode, clinepass, ollama-cloud, openkodo.
+ *
+ * Pure parsers are exported for unit testing.
+ */
+
+import { clampPercent, normalizePercent, normalizeResetAt, PROVIDER_BY_ID } from '../../shared/format.js';
+import { resolveProviderCredential } from '../credentials.js';
+import { fetchJson } from '../net.js';
+
+function makePctWindow(id, label, usedPercent, resetsAt = '', text = '') {
+  const used = clampPercent(usedPercent);
+  if (used === null) return null;
+  return {
+    id,
+    label,
+    usedPercent: used,
+    remainingPercent: clampPercent(100 - used),
+    resetsAt: normalizeResetAt(resetsAt),
+    ...(text ? { text } : {}),
+  };
+}
+
+function makeTextWindow(id, label, text, resetsAt = '') {
+  const s = String(text ?? '').trim();
+  if (!s) return null;
+  return { id, label, text: s, resetsAt: normalizeResetAt(resetsAt) };
+}
+
+function num(v) {
+  if (v === null || v === undefined || v === '' || typeof v === 'boolean') return NaN;
+  return Number(v);
+}
+
+// ── Parsers ────────────────────────────────────────────────────────────────
+
+export function parseZaiResponse(data) {
+  if (!data || typeof data !== 'object') return [];
+  const windows = [];
+
+  // Shape 0: open.bigmodel.cn / api.z.ai `/api/monitor/usage/quota/limit`
+  const limits = Array.isArray(data?.data?.limits) ? data.data.limits : null;
+  if (limits) {
+    const rest = [];
+    let five = null;
+    let weekly = null;
+    for (const item of limits) {
+      if (!item || (item.type !== 'TOKENS_LIMIT' && item.type !== 'CREDIT_LIMIT')) continue;
+      const explicit = num(item.percentage);
+      const total = num(item.usage);
+      const used = num(item.currentValue);
+      const remaining = num(item.remaining);
+      const derived = total > 0 ? ((Number.isFinite(used) ? used : total - remaining) / total) * 100 : NaN;
+      const pct = Number.isFinite(explicit) ? explicit : derived;
+      if (!Number.isFinite(pct)) continue;
+      const resetsAt = normalizeResetAt(item.nextResetTime);
+      const unit = num(item.unit);
+      if (unit === 3 && !five) five = makePctWindow('5h', '5小时', pct, resetsAt);
+      else if (unit === 6 && !weekly) weekly = makePctWindow('7d', '周额度', pct, resetsAt);
+      else rest.push({ pct, resetsAt, ms: Number(item.nextResetTime) || 0 });
+    }
+    rest.sort((a, b) => a.ms - b.ms);
+    for (const r of rest) {
+      if (!five) five = makePctWindow('5h', '5小时', r.pct, r.resetsAt);
+      else if (!weekly) weekly = makePctWindow('7d', '周额度', r.pct, r.resetsAt);
+    }
+    if (five) windows.push(five);
+    if (weekly) windows.push(weekly);
+    if (windows.length > 0) return windows;
+  }
+
+  // Shape 1: plans array
+  if (Array.isArray(data.plans)) {
+    for (const plan of data.plans) {
+      if (!plan || typeof plan !== 'object') continue;
+      const total = num(plan.total_units);
+      const used = num(plan.used_units);
+      const pct =
+        Number.isFinite(total) && total > 0 && Number.isFinite(used)
+          ? (used / total) * 100
+          : normalizePercent(plan.utilization ?? plan.percent ?? plan.used_percentage);
+      if (pct === null || !Number.isFinite(pct)) continue;
+      const spanMs = Number(plan.period_end) * 1000 - Date.now();
+      const isWeekly = Number.isFinite(spanMs) && spanMs > 24 * 3600_000;
+      const win = makePctWindow(isWeekly ? '7d' : '5h', isWeekly ? '周额度' : '5小时', pct, plan.period_end);
+      if (win) windows.push(win);
+    }
+  }
+  return windows;
+}
+
+export function parseKimiUsageResponse(data) {
+  if (!data || typeof data !== 'object') return [];
+  const payload = data.data && typeof data.data === 'object' ? data.data : data;
+  const quota = payload.quota && typeof payload.quota === 'object' ? payload.quota : payload;
+  const windows = [];
+
+  const fromCounter = (row, id, label) => {
+    if (!row || typeof row !== 'object') return null;
+    const total = num(row.limit);
+    const used = num(row.used);
+    const remaining = num(row.remaining);
+    const resetsAt = row.resetTime ?? row.reset_time ?? row.resetAt ?? row.reset_at ?? row.resetsAt;
+    if (Number.isFinite(total) && total > 0) {
+      const pct = Number.isFinite(used)
+        ? (used / total) * 100
+        : Number.isFinite(remaining)
+          ? ((total - remaining) / total) * 100
+          : NaN;
+      if (Number.isFinite(pct)) return makePctWindow(id, label, pct, resetsAt);
+    }
+    const ratio = num(row.usedRatio ?? row.used_ratio);
+    if (Number.isFinite(ratio) && ratio >= 0 && ratio <= 1) {
+      const normReset = normalizeResetAt(resetsAt);
+      if (normReset || ratio > 0) return makePctWindow(id, label, ratio * 100, normReset);
+    }
+    return null;
+  };
+
+  const usages = quota.usages && typeof quota.usages === 'object' && !Array.isArray(quota.usages) ? quota.usages : {};
+  const specs = [
+    ['5h', '5小时', ['limit_5h', 'limit5h']],
+    ['7d', '周额度', ['limit_7d', 'limit7d']],
+    ['monthly', '月额度', ['limit_month_total', 'limitMonthTotal']],
+  ];
+  for (const [id, label, keys] of specs) {
+    const raw = keys.map((k) => usages[k]).find((v) => v && typeof v === 'object');
+    const win = fromCounter(raw, id, label);
+    if (win) windows.push(win);
+  }
+
+  if (windows.length === 0 && Array.isArray(quota.limits)) {
+    quota.limits.forEach((row, i) => {
+      const duration = num(row?.window?.duration);
+      const unitRaw = String(row?.window?.timeUnit ?? '').toLowerCase().replace(/^time_unit_/, '');
+      const label =
+        unitRaw.startsWith('minute') && duration === 300
+          ? '5小时'
+          : Number.isFinite(duration) && duration > 0
+            ? `${duration}${unitRaw.slice(0, 1)}`
+            : `窗口 ${i + 1}`;
+      const win = fromCounter(row?.detail, `limit-${i}`, label);
+      if (win) windows.push(win);
+    });
+  }
+
+  if (windows.length === 0 && quota.usage) {
+    const win = fromCounter(quota.usage, '7d', '周额度');
+    if (win) windows.push(win);
+  }
+
+  return windows;
+}
+
+export function parseKimiBalanceResponse(data) {
+  const val = num(data?.data?.available_balance ?? data?.available_balance ?? data?.balance ?? data?.cash_balance);
+  if (!Number.isFinite(val)) return [];
+  const win = makeTextWindow('balance', '余额', `¥${val.toFixed(2)}`);
+  return win ? [win] : [];
+}
+
+export function parseAnthropicUsageResponse(data) {
+  if (!data || typeof data !== 'object') return [];
+  const labelMap = {
+    five_hour: ['5h', '5小时'],
+    seven_day: ['7d', '7天'],
+    seven_day_sonnet: ['7d-sonnet', 'Sonnet 7天'],
+    seven_day_opus: ['7d-opus', 'Opus 7天'],
+  };
+  const windows = [];
+  for (const [key, raw] of Object.entries(data)) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const pct = normalizePercent(raw.utilization ?? raw.used_percentage);
+    if (pct === null) continue;
+    const [id, label] = labelMap[key] || [key, key];
+    const win = makePctWindow(id, label, pct, raw.resets_at ?? raw.reset_at);
+    if (win) windows.push(win);
+  }
+  return windows;
+}
+
+export function parseCodexUsageResponse(data, now = Date.now()) {
+  const limits = data?.rate_limit;
+  if (!limits || typeof limits !== 'object') return [];
+  const windows = [];
+  for (const row of [limits.primary_window, limits.secondary_window]) {
+    if (!row || typeof row !== 'object') continue;
+    const isFive = row.limit_window_seconds === 18000;
+    const isWeekly = row.limit_window_seconds === 604800;
+    if (!isFive && !isWeekly) continue;
+    const pct = num(row.used_percent);
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) continue;
+    const resetMs =
+      Number.isFinite(row.reset_at) && row.reset_at > 0
+        ? row.reset_at * 1000
+        : Number.isFinite(row.reset_after_seconds)
+          ? now + row.reset_after_seconds * 1000
+          : NaN;
+    const win = makePctWindow(
+      isFive ? '5h' : '7d',
+      isFive ? '5小时' : '7天',
+      pct,
+      Number.isFinite(resetMs) ? new Date(resetMs).toISOString() : '',
+    );
+    if (win) windows.push(win);
+  }
+  return windows;
+}
+
+export function parseMiniMaxResponse(data) {
+  if (!data || typeof data !== 'object') return [];
+  const rows = Array.isArray(data?.model_remains)
+    ? data.model_remains
+    : Array.isArray(data?.data?.model_remains)
+      ? data.data.model_remains
+      : [];
+  const row = rows[0] || data.data || data;
+  if (!row || typeof row !== 'object') return [];
+
+  const windows = [];
+  const total = num(row.current_interval_total_count ?? row.total_count ?? row.total);
+  const used = num(row.current_interval_usage_count ?? row.used_count ?? row.used);
+  const remain = num(row.current_interval_remain_count ?? row.remain_count ?? row.remaining);
+  if (Number.isFinite(total) && total > 0) {
+    const pct = Number.isFinite(used)
+      ? (used / total) * 100
+      : Number.isFinite(remain)
+        ? ((total - remain) / total) * 100
+        : NaN;
+    if (Number.isFinite(pct)) {
+      const win = makePctWindow('5h', '5小时', pct, row.end_time ?? row.next_reset_time);
+      if (win) windows.push(win);
+    }
+  }
+  const wTotal = num(row.current_weekly_total_count);
+  const wUsed = num(row.current_weekly_usage_count);
+  const wRemain = num(row.current_weekly_remain_count);
+  if (Number.isFinite(wTotal) && wTotal > 0) {
+    const pct = Number.isFinite(wUsed)
+      ? (wUsed / wTotal) * 100
+      : Number.isFinite(wRemain)
+        ? ((wTotal - wRemain) / wTotal) * 100
+        : NaN;
+    if (Number.isFinite(pct)) {
+      const win = makePctWindow('7d', '周额度', pct, row.weekly_end_time);
+      if (win) windows.push(win);
+    }
+  }
+  return windows;
+}
+
+export function parseDeepSeekBalanceResponse(data) {
+  const infos = Array.isArray(data?.balance_infos) ? data.balance_infos : [];
+  const windows = [];
+  for (const info of infos) {
+    const total = num(info?.total_balance);
+    if (!Number.isFinite(total)) continue;
+    const sym = info.currency === 'USD' ? '$' : '¥';
+    const win = makeTextWindow(
+      `bal-${info.currency || 'cny'}`,
+      info.currency === 'USD' ? 'USD 余额' : '余额',
+      `${sym}${total.toFixed(2)}`,
+    );
+    if (win) windows.push(win);
+  }
+  return windows;
+}
+
+export function parseOpenRouterResponse(data) {
+  const d = data?.data && typeof data.data === 'object' ? data.data : data;
+  const total = num(d?.total_credits ?? d?.credits);
+  const used = num(d?.total_usage ?? d?.usage);
+  if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(used)) return [];
+  const remaining = Math.max(0, total - used);
+  const win = makePctWindow('credits', 'Credits', (used / total) * 100, '', `$${remaining.toFixed(2)} / $${total.toFixed(2)}`);
+  return win ? [win] : [];
+}
+
+export function parseSiliconFlowResponse(data) {
+  const bal = num(data?.data?.totalBalance ?? data?.data?.balance ?? data?.totalBalance ?? data?.balance);
+  if (!Number.isFinite(bal)) return [];
+  const win = makeTextWindow('balance', '余额', `¥${bal.toFixed(2)}`);
+  return win ? [win] : [];
+}
+
+export function parseCommandCodeResponse(data) {
+  if (!data || typeof data !== 'object') return [];
+  const d = data.data && typeof data.data === 'object' ? data.data : data;
+  const windows = [];
+  const five = d.fiveHour ?? d.five_hour;
+  if (five && typeof five === 'object') {
+    const pct = normalizePercent(five.percent ?? five.usedPercent ?? five.utilization);
+    if (pct !== null) windows.push(makePctWindow('5h', '5小时', pct, five.resetsAt ?? five.resets_at));
+  }
+  const week = d.weekly ?? d.seven_day;
+  if (week && typeof week === 'object') {
+    const pct = normalizePercent(week.percent ?? week.usedPercent ?? week.utilization);
+    if (pct !== null) windows.push(makePctWindow('7d', '周额度', pct, week.resetsAt ?? week.resets_at));
+  }
+  const rem = num(d.remainingCredits ?? d.remaining ?? d.balance);
+  if (Number.isFinite(rem)) {
+    windows.push(makeTextWindow('credits', 'Credits', `${rem}`));
+  }
+  return windows.filter(Boolean);
+}
+
+export function parseClinePassResponse(data) {
+  const d = data?.data && typeof data.data === 'object' ? data.data : data;
+  if (!d || typeof d !== 'object') return [];
+  const windows = [];
+  for (const [key, id, label] of [
+    ['fiveHour', '5h', '5小时'],
+    ['five_hour', '5h', '5小时'],
+    ['weekly', '7d', '周额度'],
+    ['monthly', 'monthly', '月额度'],
+  ]) {
+    const row = d[key];
+    if (!row || typeof row !== 'object' || windows.some((w) => w.id === id)) continue;
+    const pct = normalizePercent(row.percentUsed ?? row.usedPercent ?? row.percent);
+    if (pct !== null) windows.push(makePctWindow(id, label, pct, row.resetsAt ?? row.resets_at));
+  }
+  return windows.filter(Boolean);
+}
+
+// ── Network Dispatch ───────────────────────────────────────────────────────
+
+async function tryUrls(urls, headers, parseFn, { signal, fetchImpl }) {
+  let lastStatus = 0;
+  let lastMsg = '';
+  for (const url of urls) {
+    try {
+      const res = await fetchJson(url, { method: 'GET', headers, timeoutMs: 10000, signal, fetchImpl });
+      lastStatus = res.status;
+      if (res.ok && res.data) {
+        const windows = parseFn(res.data);
+        if (windows.length > 0) return { ok: true, windows };
+      }
+      if (res.status === 401 || res.status === 403) {
+        lastMsg = '凭据认证失败 (HTTP ' + res.status + ')';
+      } else {
+        lastMsg = `HTTP ${res.status}`;
+      }
+    } catch (err) {
+      lastMsg = err instanceof Error ? err.message : '请求失败';
+    }
+  }
+  return { ok: false, status: lastStatus, message: lastMsg || '未能解析额度响应' };
+}
+
+export async function queryDirectProvider(ctx, providerId, { signal, fetchImpl = fetch } = {}) {
+  const meta = PROVIDER_BY_ID[providerId];
+  const label = meta?.label || providerId;
+  const shortLabel = meta?.shortLabel || label;
+
+  const cred = await resolveProviderCredential(ctx, providerId);
+  if (!cred) {
+    return {
+      sourceId: providerId,
+      label,
+      status: 'unconfigured',
+      message: '未配置凭据',
+      fetchedAt: Date.now(),
+      items: [],
+    };
+  }
+
+  const bearer = { Authorization: `Bearer ${cred.value}` };
+  let result;
+
+  switch (providerId) {
+    case 'zai': {
+      const urls =
+        cred.origin === 'https://open.bigmodel.cn'
+          ? [
+              'https://open.bigmodel.cn/api/monitor/usage/quota/limit',
+              'https://open.bigmodel.cn/api/coding/paas/v4/dashboard/billing/coding_plan/usage',
+            ]
+          : cred.origin === 'https://api.z.ai'
+            ? [
+                'https://api.z.ai/api/monitor/usage/quota/limit',
+                'https://api.z.ai/api/coding/paas/v4/dashboard/billing/coding_plan/usage',
+              ]
+            : [
+                'https://open.bigmodel.cn/api/monitor/usage/quota/limit',
+                'https://api.z.ai/api/monitor/usage/quota/limit',
+                'https://open.bigmodel.cn/api/coding/paas/v4/dashboard/billing/coding_plan/usage',
+                'https://api.z.ai/api/coding/paas/v4/dashboard/billing/coding_plan/usage',
+              ];
+      result = await tryUrls(urls, bearer, parseZaiResponse, { signal, fetchImpl });
+      break;
+    }
+
+    case 'kimi': {
+      const codingHeaders = { ...bearer, 'User-Agent': 'KimiCLI/1.6' };
+      result = await tryUrls(
+        ['https://api.kimi.com/coding/v1/usages', 'https://api.kimi.com/coding/v1/usage'],
+        codingHeaders,
+        parseKimiUsageResponse,
+        { signal, fetchImpl },
+      );
+      if (!result.ok) {
+        const payg = await tryUrls(
+          ['https://api.moonshot.cn/v1/users/me/balance'],
+          bearer,
+          parseKimiBalanceResponse,
+          { signal, fetchImpl },
+        );
+        if (payg.ok) result = payg;
+      }
+      break;
+    }
+
+    case 'anthropic': {
+      result = await tryUrls(
+        ['https://api.anthropic.com/api/oauth/usage'],
+        { ...bearer, 'anthropic-beta': 'oauth-2025-04-20' },
+        parseAnthropicUsageResponse,
+        { signal, fetchImpl },
+      );
+      break;
+    }
+
+    case 'codex': {
+      const headers = {
+        ...bearer,
+        ...(cred.accountId ? { 'ChatGPT-Account-Id': cred.accountId } : {}),
+      };
+      result = await tryUrls(
+        ['https://chatgpt.com/backend-api/wham/usage'],
+        headers,
+        parseCodexUsageResponse,
+        { signal, fetchImpl },
+      );
+      break;
+    }
+
+    case 'minimax': {
+      result = await tryUrls(
+        [
+          'https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains',
+          'https://www.minimax.cn/v1/api/openplatform/coding_plan/remains',
+          'https://www.minimax.io/v1/token_plan/remains',
+        ],
+        bearer,
+        parseMiniMaxResponse,
+        { signal, fetchImpl },
+      );
+      break;
+    }
+
+    case 'deepseek': {
+      result = await tryUrls(
+        ['https://api.deepseek.com/user/balance'],
+        bearer,
+        parseDeepSeekBalanceResponse,
+        { signal, fetchImpl },
+      );
+      break;
+    }
+
+    case 'openrouter': {
+      result = await tryUrls(
+        ['https://openrouter.ai/api/v1/credits'],
+        bearer,
+        parseOpenRouterResponse,
+        { signal, fetchImpl },
+      );
+      break;
+    }
+
+    case 'siliconflow': {
+      result = await tryUrls(
+        ['https://api.siliconflow.cn/v1/user/info'],
+        bearer,
+        parseSiliconFlowResponse,
+        { signal, fetchImpl },
+      );
+      break;
+    }
+
+    case 'commandcode': {
+      result = await tryUrls(
+        ['https://api.commandcode.ai/alpha/billing/credits'],
+        bearer,
+        parseCommandCodeResponse,
+        { signal, fetchImpl },
+      );
+      break;
+    }
+
+    case 'clinepass': {
+      result = await tryUrls(
+        ['https://api.cline.bot/api/v1/users/me/plan/usage-limits'],
+        bearer,
+        parseClinePassResponse,
+        { signal, fetchImpl },
+      );
+      break;
+    }
+
+    case 'ollama-cloud': {
+      result = await tryUrls(
+        ['https://ollama.com/api/balance'],
+        bearer,
+        (d) => {
+          const val = num(d?.balance ?? d?.data?.balance ?? d?.remaining);
+          return Number.isFinite(val) ? [makeTextWindow('balance', '余额', `$${val.toFixed(2)}`)] : [];
+        },
+        { signal, fetchImpl },
+      );
+      break;
+    }
+
+    case 'openkodo': {
+      result = await tryUrls(
+        ['https://api.openkodo.dev/api/plugin/usage'],
+        bearer,
+        (d) => parseClinePassResponse(d),
+        { signal, fetchImpl },
+      );
+      break;
+    }
+
+    default:
+      result = { ok: false, message: `不支持的额度渠道: ${providerId}` };
+  }
+
+  if (!result.ok) {
+    return {
+      sourceId: providerId,
+      label,
+      status: 'error',
+      message: result.message || '查询失败',
+      fetchedAt: Date.now(),
+      items: [],
+    };
+  }
+
+  return {
+    sourceId: providerId,
+    label,
+    status: 'ok',
+    message: '',
+    fetchedAt: Date.now(),
+    items: [
+      {
+        id: `${providerId}:default`,
+        provider: providerId,
+        groupLabel: label,
+        shortLabel,
+        status: 'ok',
+        message: '',
+        windows: result.windows,
+      },
+    ],
+  };
+}

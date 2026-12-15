@@ -1,0 +1,144 @@
+/**
+ * Atomic JSON config persistence for dsh-model-quota.
+ * Never stores raw API keys or tokens — credentials live in DSH's `ctx.credentials` store.
+ */
+
+import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { randomBytes } from 'node:crypto';
+import { PROVIDER_BY_ID } from '../shared/format.js';
+
+export const CONFIG_VERSION = 1;
+
+export function resolveDshHome(ctx) {
+  try {
+    const homeFn = ctx?.get?.('dshHomePath');
+    if (typeof homeFn === 'function') {
+      return homeFn();
+    }
+  } catch {
+    // Fall back below.
+  }
+  return process.env.DSH_HOME || join(homedir(), '.dsh');
+}
+
+export function resolveStoragePath(ctx) {
+  try {
+    const homeFn = ctx?.get?.('dshHomePath');
+    if (typeof homeFn === 'function') {
+      return homeFn('storages', 'model-quota.json');
+    }
+  } catch {
+    // Fall back below.
+  }
+  return join(resolveDshHome(ctx), 'storages', 'model-quota.json');
+}
+
+export function createDefaultConfig() {
+  return {
+    version: CONFIG_VERSION,
+    initialized: false,
+    showBar: true,
+    displayMode: 'remaining', // 'remaining' | 'used'
+    autoRefreshOnTurnEnd: true,
+    refreshIntervalMinutes: 10, // 0 = manual + turn-end only
+    hiddenItemIds: [],
+    providers: {}, // { [id]: { enabled: boolean, baseUrl?: string, region?: string } }
+  };
+}
+
+export function normalizeConfig(raw) {
+  const base = createDefaultConfig();
+  if (!raw || typeof raw !== 'object') return base;
+
+  base.initialized = Boolean(raw.initialized);
+  base.showBar = raw.showBar !== false;
+  base.displayMode = raw.displayMode === 'used' ? 'used' : 'remaining';
+  base.autoRefreshOnTurnEnd = raw.autoRefreshOnTurnEnd !== false;
+  const interval = Number(raw.refreshIntervalMinutes);
+  base.refreshIntervalMinutes =
+    Number.isFinite(interval) && interval >= 0 ? Math.min(1440, Math.round(interval)) : 10;
+
+  if (Array.isArray(raw.hiddenItemIds)) {
+    base.hiddenItemIds = [...new Set(raw.hiddenItemIds.filter((x) => typeof x === 'string' && x.length > 0))].slice(
+      0,
+      200,
+    );
+  }
+
+  if (raw.providers && typeof raw.providers === 'object') {
+    for (const [id, entry] of Object.entries(raw.providers)) {
+      if (!PROVIDER_BY_ID[id] || !entry || typeof entry !== 'object') continue;
+      const clean = { enabled: Boolean(entry.enabled) };
+      if (typeof entry.baseUrl === 'string' && entry.baseUrl.trim()) {
+        clean.baseUrl = entry.baseUrl.trim().replace(/\/+$/, '');
+      }
+      if (typeof entry.region === 'string' && entry.region.trim()) {
+        clean.region = entry.region.trim();
+      }
+      base.providers[id] = clean;
+    }
+  }
+
+  return base;
+}
+
+export class QuotaConfigStore {
+  /** @param {string} filePath */
+  constructor(filePath) {
+    this.filePath = filePath;
+    this.state = createDefaultConfig();
+    this.writeChain = Promise.resolve();
+    this.loadSync();
+  }
+
+  loadSync() {
+    if (!existsSync(this.filePath)) {
+      this.state = createDefaultConfig();
+      return this.state;
+    }
+    try {
+      const raw = readFileSync(this.filePath, 'utf8');
+      this.state = normalizeConfig(JSON.parse(raw));
+    } catch {
+      this.state = createDefaultConfig();
+    }
+    return this.state;
+  }
+
+  getSnapshot() {
+    return structuredClone(this.state);
+  }
+
+  async update(updater) {
+    const op = this.writeChain.then(async () => {
+      const draft = this.getSnapshot();
+      const res = updater(draft);
+      const next = normalizeConfig(res === undefined ? draft : res);
+      await this.persistAtomic(next);
+      this.state = next;
+      return this.getSnapshot();
+    });
+    this.writeChain = op.catch(() => {});
+    return op;
+  }
+
+  async persistAtomic(data) {
+    const dir = dirname(this.filePath);
+    await mkdir(dir, { recursive: true });
+    const tmp = `${this.filePath}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`;
+    try {
+      await writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+      await rename(tmp, this.filePath);
+    } catch (err) {
+      try {
+        await unlink(tmp);
+      } catch {
+        // Ignore cleanup failure.
+      }
+      throw err;
+    }
+  }
+}

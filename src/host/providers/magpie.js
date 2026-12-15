@@ -1,0 +1,281 @@
+/**
+ * Magpie Gateway quota adapter (`GET <baseURL>/magpie/quotas/cards`).
+ *
+ * Auto-discovers Magpie baseURL & apiKeyEnv from DSH's `llm-pi-ai` loader config
+ * or `dsh-magpie-connector` settings — zero hardcoded ports or machine paths.
+ */
+
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { resolveDshHome } from '../store.js';
+import { resolveRef } from '../credentials.js';
+import { clampPercent, normalizeResetAt } from '../../shared/format.js';
+import { fetchJson } from '../net.js';
+
+function cleanBaseUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const s = raw.trim().replace(/\/+$/, '');
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Auto-discover Magpie gateway baseURL & credential ref name from DSH's runtime config.
+ */
+export function discoverMagpieConfig(ctx, providerConfig = {}) {
+  const manualBase = cleanBaseUrl(providerConfig.baseUrl);
+  if (manualBase) {
+    return { baseUrl: manualBase, apiKeyEnv: 'MAGPIE_GATEWAY_KEY', source: 'config' };
+  }
+
+  // 1. Inspect Cordis loader entries for `llm-pi-ai` provider named `magpie`
+  try {
+    const loader = ctx?.get?.('loader') ?? ctx?.loader;
+    if (loader && typeof loader.entries === 'function') {
+      for (const entry of loader.entries()) {
+        const cfg = entry?.options?.config ?? entry?.config;
+        const magpie = cfg?.providers?.magpie;
+        if (magpie && typeof magpie.baseURL === 'string') {
+          const url = cleanBaseUrl(magpie.baseURL);
+          if (url) {
+            return {
+              baseUrl: url,
+              apiKeyEnv: typeof magpie.apiKeyEnv === 'string' && magpie.apiKeyEnv ? magpie.apiKeyEnv : 'MAGPIE_GATEWAY_KEY',
+              source: 'dsh-llm-pi-ai',
+            };
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore loader introspection errors.
+  }
+
+  // 2. Check dsh-magpie-connector plugin settings.json if present
+  try {
+    const settingsPath = join(resolveDshHome(ctx), 'plugins', 'dsh-magpie-connector', 'settings.json');
+    if (existsSync(settingsPath)) {
+      const data = JSON.parse(readFileSync(settingsPath, 'utf8'));
+      const lines = Array.isArray(data?.lines) ? data.lines : [];
+      for (const line of lines) {
+        const url = cleanBaseUrl(line?.baseUrl);
+        if (url && typeof line.id === 'string') {
+          return {
+            baseUrl: url,
+            apiKeyEnv: `MAGPIE_LINE_${line.id.toUpperCase()}_API_KEY`,
+            source: 'magpie-connector',
+          };
+        }
+      }
+    }
+  } catch {
+    // Ignore.
+  }
+
+  return null;
+}
+
+export function isMagpieConfigured(ctx, providerConfig = {}) {
+  return discoverMagpieConfig(ctx, providerConfig) !== null;
+}
+
+/**
+ * Normalize Magpie `/magpie/quotas/cards` payload into unified quota items.
+ */
+export function parseMagpieCards(payload) {
+  const cards = Array.isArray(payload?.data)
+    ? payload.data
+    : Array.isArray(payload?.cards)
+      ? payload.cards
+      : null;
+  if (!cards) return [];
+
+  const items = [];
+  for (let idx = 0; idx < cards.length; idx += 1) {
+    const card = cards[idx];
+    if (!card || typeof card !== 'object') continue;
+    const provider = String(card.provider || 'unknown').trim();
+    const labelName = String(card.label || card.name || card.user || card.account || provider).trim();
+    const plan = typeof card.plan === 'string' ? card.plan.trim() : '';
+
+    const windows = [];
+    const rawWindows = Array.isArray(card.windows) ? card.windows : [];
+    for (let wi = 0; wi < rawWindows.length; wi += 1) {
+      const w = rawWindows[wi];
+      if (!w || typeof w !== 'object') continue;
+      const wLabel = String(w.label || w.name || `窗口 ${wi + 1}`).trim();
+      const resetsAt = normalizeResetAt(w.resetsAt ?? w.resets_at);
+
+      // Try numeric percentage first
+      let usedPct = null;
+      if (typeof w.used === 'number' && Number.isFinite(w.used) && w.limit == null && w.balance == null) {
+        usedPct = clampPercent(w.used);
+      } else if (typeof w.usedPercent === 'number' && Number.isFinite(w.usedPercent)) {
+        usedPct = clampPercent(w.usedPercent);
+      } else if (typeof w.percent === 'number' && Number.isFinite(w.percent)) {
+        usedPct = clampPercent(w.percent);
+      } else if (typeof w.limit === 'number' && w.limit > 0) {
+        const usedAmt =
+          typeof w.amount === 'number'
+            ? w.amount
+            : typeof w.balance === 'number'
+              ? Math.max(0, w.limit - w.balance)
+              : null;
+        if (usedAmt !== null && Number.isFinite(usedAmt)) {
+          usedPct = clampPercent((usedAmt / w.limit) * 100);
+        }
+      }
+
+      let text = '';
+      if (w.unlimited === true) {
+        text = '无限';
+      } else if (typeof w.display === 'string' && w.display.trim()) {
+        text = w.display.trim();
+      } else if (typeof w.balance === 'number' && Number.isFinite(w.balance)) {
+        text = w.limit ? `${w.balance} / ${w.limit}` : String(w.balance);
+      } else if (typeof w.text === 'string' && w.text.trim()) {
+        text = w.text.trim();
+      }
+
+      if (usedPct === null && !text) continue;
+      windows.push({
+        id: `w${wi}`,
+        label: wLabel,
+        ...(usedPct !== null
+          ? { usedPercent: usedPct, remainingPercent: clampPercent(100 - usedPct) }
+          : {}),
+        ...(text ? { text } : {}),
+        resetsAt,
+      });
+    }
+
+    // Balance fallback on card
+    if (card.balance !== undefined && card.balance !== null && String(card.balance).trim() !== '') {
+      windows.push({
+        id: 'balance',
+        label: '余额',
+        text: String(card.balance).trim(),
+        resetsAt: '',
+      });
+    }
+
+    // Credits object fallback
+    if (card.credits && typeof card.credits === 'object' && windows.length === 0) {
+      const c = card.credits;
+      const limit = Number(c.limit);
+      const used = Number(c.used);
+      const remaining = Number(c.remaining);
+      const unit = c.unit ? ` ${c.unit}` : '';
+      let usedPct = null;
+      if (Number.isFinite(limit) && limit > 0) {
+        if (Number.isFinite(used)) usedPct = clampPercent((used / limit) * 100);
+        else if (Number.isFinite(remaining)) usedPct = clampPercent(((limit - remaining) / limit) * 100);
+      }
+      const text = Number.isFinite(remaining)
+        ? Number.isFinite(limit)
+          ? `${remaining}/${limit}${unit}`
+          : `${remaining}${unit}`
+        : '';
+      if (usedPct !== null || text) {
+        windows.push({
+          id: 'credits',
+          label: 'Credits',
+          ...(usedPct !== null
+            ? { usedPercent: usedPct, remainingPercent: clampPercent(100 - usedPct) }
+            : {}),
+          ...(text ? { text } : {}),
+          resetsAt: '',
+        });
+      }
+    }
+
+    const prettyProvider = provider.charAt(0).toUpperCase() + provider.slice(1);
+    const shortLabel = labelName && labelName.toLowerCase() !== provider.toLowerCase()
+      ? `${prettyProvider} · ${labelName}`
+      : prettyProvider;
+
+    items.push({
+      id: `magpie:${provider}:${idx}`,
+      provider: provider.toLowerCase(),
+      groupLabel: `Magpie · ${shortLabel}`,
+      shortLabel,
+      ...(plan ? { plan } : {}),
+      status: card.error ? 'error' : windows.length > 0 ? 'ok' : 'partial',
+      message: typeof card.error === 'string' ? card.error : '',
+      windows,
+    });
+  }
+
+  return items;
+}
+
+export async function queryMagpie(ctx, providerConfig = {}, { signal, fetchImpl = fetch } = {}) {
+  const discovered = discoverMagpieConfig(ctx, providerConfig);
+  if (!discovered) {
+    return {
+      sourceId: 'magpie',
+      label: 'Magpie 网关',
+      status: 'unconfigured',
+      message: '未配置 Magpie 网关地址',
+      fetchedAt: Date.now(),
+      items: [],
+    };
+  }
+
+  const cred =
+    (await resolveRef(ctx, discovered.apiKeyEnv)) ||
+    (await resolveRef(ctx, 'MAGPIE_GATEWAY_KEY'));
+  if (!cred) {
+    return {
+      sourceId: 'magpie',
+      label: 'Magpie 网关',
+      status: 'unconfigured',
+      message: `未配置凭据 (${discovered.apiKeyEnv})`,
+      fetchedAt: Date.now(),
+      items: [],
+    };
+  }
+
+  try {
+    const res = await fetchJson(`${discovered.baseUrl}/magpie/quotas/cards`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${cred.value}` },
+      timeoutMs: 10000,
+      signal,
+      fetchImpl,
+    });
+    if (!res.ok) {
+      return {
+        sourceId: 'magpie',
+        label: 'Magpie 网关',
+        status: 'error',
+        message: res.status === 401 || res.status === 403 ? 'Magpie 凭据认证失败' : `HTTP ${res.status}`,
+        fetchedAt: Date.now(),
+        items: [],
+      };
+    }
+    const items = parseMagpieCards(res.data);
+    return {
+      sourceId: 'magpie',
+      label: 'Magpie 网关',
+      status: items.length > 0 ? 'ok' : 'partial',
+      message: items.length === 0 ? 'Magpie 暂无订阅额度卡片' : '',
+      fetchedAt: Date.now(),
+      items,
+    };
+  } catch (err) {
+    return {
+      sourceId: 'magpie',
+      label: 'Magpie 网关',
+      status: 'error',
+      message: err instanceof Error ? err.message : '请求失败',
+      fetchedAt: Date.now(),
+      items: [],
+    };
+  }
+}
