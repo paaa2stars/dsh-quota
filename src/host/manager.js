@@ -11,9 +11,11 @@
 
 import { PROVIDER_CATALOG } from '../shared/format.js';
 import { matchSourcesForModel } from '../shared/model-map.js';
-import { describeProviderCredential } from './credentials.js';
+import { describeProviderCredential, resolveProviderCredential } from './credentials.js';
+import { isDeepSeekAccountSignedIn } from './providers/deepseek-account.js';
 import { discoverMagpieConfig } from './providers/magpie.js';
 import { detectAvailableProviders, queryProvider } from './providers/index.js';
+import { CONFIG_VERSION } from './store.js';
 
 const TURN_SETTLE_DELAY_MS = 1500;
 const AUTO_REFRESH_COOLDOWN_MS = 10_000;
@@ -72,10 +74,26 @@ export class QuotaManager {
       if (agent?.id) this.runningAgents.delete(agent.id);
     });
 
+    const refreshDeepSeekAccountIfEnabled = () => {
+      if (this.store.getSnapshot().providers?.['deepseek-account']?.enabled) {
+        this.refreshOne('deepseek-account', { force: true, reason: 'account-change' }).catch(() => {});
+      }
+    };
+    const offAccountSignedOut = ctx.on?.('deepseek-account/signed-out', refreshDeepSeekAccountIfEnabled);
+    const offAccountExpired = ctx.on?.('deepseek-account/session-expired', refreshDeepSeekAccountIfEnabled);
+    const offCredRecord = ctx.on?.('credentials/record-updated', (key) => {
+      if (typeof key === 'string' && key.includes('deepseek-account-platform')) {
+        refreshDeepSeekAccountIfEnabled();
+      }
+    });
+
     ctx.effect?.(() => () => {
       this.dispose();
       offStatus?.();
       offDisposed?.();
+      offAccountSignedOut?.();
+      offAccountExpired?.();
+      offCredRecord?.();
     });
 
     this.bootstrap().catch((err) => {
@@ -89,6 +107,7 @@ export class QuotaManager {
     if (!cfg.initialized) {
       const detected = await detectAvailableProviders(this.ctx);
       cfg = await this.store.update((draft) => {
+        draft.version = CONFIG_VERSION;
         draft.initialized = true;
         for (const id of detected) {
           if (!draft.providers[id]) {
@@ -96,9 +115,87 @@ export class QuotaManager {
           }
         }
       });
+    } else if ((cfg.version || 1) < CONFIG_VERSION) {
+      cfg = await this.migrateConfigV1ToV2(cfg);
     }
     this.resetPeriodicTimer();
     await this.refreshEnabled({ force: false, reason: 'startup' });
+  }
+
+  /**
+   * Seamless one-time migration from v1 (combined zai/kimi/minimax) to v2
+   * (region-split zai-cn/zai, kimi/moonshot-cn/moonshot, minimax-cn/minimax, and deepseek-account).
+   */
+  async migrateConfigV1ToV2(cfg) {
+    const zaiWasEnabled = cfg.providers?.zai?.enabled === true && cfg.providers?.['zai-cn'] === undefined;
+    const minimaxWasEnabled = cfg.providers?.minimax?.enabled === true && cfg.providers?.['minimax-cn'] === undefined;
+    const kimiWasEnabled = cfg.providers?.kimi?.enabled === true && cfg.providers?.['moonshot-cn'] === undefined;
+    const shouldCheckAccount = cfg.providers?.['deepseek-account'] === undefined;
+
+    const [
+      hasZaiCn,
+      hasZaiGlobal,
+      hasMiniMaxCn,
+      hasMiniMaxGlobal,
+      hasKimi,
+      hasMoonshotCn,
+      accountSignedIn,
+    ] = await Promise.all([
+      zaiWasEnabled ? resolveProviderCredential(this.ctx, 'zai-cn').then(Boolean) : false,
+      zaiWasEnabled ? resolveProviderCredential(this.ctx, 'zai').then(Boolean) : false,
+      minimaxWasEnabled ? resolveProviderCredential(this.ctx, 'minimax-cn').then(Boolean) : false,
+      minimaxWasEnabled ? resolveProviderCredential(this.ctx, 'minimax').then(Boolean) : false,
+      kimiWasEnabled ? resolveProviderCredential(this.ctx, 'kimi').then(Boolean) : false,
+      kimiWasEnabled ? resolveProviderCredential(this.ctx, 'moonshot-cn').then(Boolean) : false,
+      shouldCheckAccount ? isDeepSeekAccountSignedIn(this.ctx) : false,
+    ]);
+
+    const moveItemRefs = (draft, oldId, newId) => {
+      if (Array.isArray(draft.itemOrder)) {
+        draft.itemOrder = draft.itemOrder.map((id) => (id === oldId ? newId : id));
+      }
+      if (Array.isArray(draft.hiddenItemIds)) {
+        draft.hiddenItemIds = draft.hiddenItemIds.map((id) => (id === oldId ? newId : id));
+      }
+      if (Array.isArray(draft.hiddenWindowKeys)) {
+        const prefix = `${oldId}::`;
+        draft.hiddenWindowKeys = draft.hiddenWindowKeys.map((k) =>
+          k.startsWith(prefix) ? `${newId}::${k.slice(prefix.length)}` : k,
+        );
+      }
+      if (draft.itemAliases && Object.prototype.hasOwnProperty.call(draft.itemAliases, oldId)) {
+        if (!Object.prototype.hasOwnProperty.call(draft.itemAliases, newId)) {
+          draft.itemAliases[newId] = draft.itemAliases[oldId];
+        }
+        delete draft.itemAliases[oldId];
+      }
+    };
+
+    return this.store.update((draft) => {
+      draft.version = CONFIG_VERSION;
+      if (zaiWasEnabled && hasZaiCn) {
+        draft.providers['zai-cn'] = { enabled: true };
+        if (!hasZaiGlobal) {
+          draft.providers.zai = { ...(draft.providers.zai || {}), enabled: false };
+          moveItemRefs(draft, 'zai:default', 'zai-cn:default');
+        }
+      }
+      if (minimaxWasEnabled && hasMiniMaxCn) {
+        draft.providers['minimax-cn'] = { enabled: true };
+        if (!hasMiniMaxGlobal) {
+          draft.providers.minimax = { ...(draft.providers.minimax || {}), enabled: false };
+          moveItemRefs(draft, 'minimax:default', 'minimax-cn:default');
+        }
+      }
+      if (kimiWasEnabled && !hasKimi && hasMoonshotCn) {
+        draft.providers['moonshot-cn'] = { enabled: true };
+        draft.providers.kimi = { ...(draft.providers.kimi || {}), enabled: false };
+        moveItemRefs(draft, 'kimi:default', 'moonshot-cn:default');
+      }
+      if (shouldCheckAccount && accountSignedIn) {
+        draft.providers['deepseek-account'] = { enabled: true };
+      }
+    });
   }
 
   dispose() {

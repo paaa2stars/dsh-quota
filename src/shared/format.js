@@ -17,28 +17,80 @@ export const PROVIDER_CATALOG = [
     shortLabel: 'Magpie',
     kind: 'gateway',
     credentialRefs: ['MAGPIE_GATEWAY_KEY'],
+    piAiProviderIds: ['magpie'],
     description: '自动读取 DSH 中已配置的 Magpie 网关额度卡片',
     hasBaseUrl: true,
   },
   {
-    id: 'zai',
-    label: '智谱 GLM / Z.ai',
-    shortLabel: 'GLM',
+    id: 'deepseek-account',
+    label: 'DeepSeek 账号',
+    shortLabel: 'DeepSeek 账号',
+    kind: 'account-balance',
+    credentialRefs: [],
+    description: '自动读取 DSH 已登录 DeepSeek 账号余额（总额 / 余额 / 赠金）',
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek API',
+    shortLabel: 'DeepSeek API',
+    kind: 'balance',
+    credentialRefs: ['DEEPSEEK_API_KEY'],
+    piAiProviderIds: ['deepseek'],
+    pluginCredentialRef: 'DSH_QUOTA_DEEPSEEK_KEY',
+    legacyPluginCredentialRef: 'DSH_MODEL_QUOTA_DEEPSEEK_KEY',
+    description: 'DeepSeek 开放平台 API 账户余额（总额 / 余额 / 赠金）',
+  },
+  {
+    id: 'zai-cn',
+    label: '智谱 GLM（国内）',
+    shortLabel: '智谱 GLM',
     kind: 'coding-plan',
-    credentialRefs: ['ZAI_CODING_CN_API_KEY', 'ZAI_API_KEY', 'BIGMODEL_API_KEY', 'ZHIPU_API_KEY'],
+    credentialRefs: ['ZAI_CODING_CN_API_KEY', 'BIGMODEL_API_KEY', 'ZHIPU_API_KEY'],
+    piAiProviderIds: ['zai-coding-cn'],
+    pluginCredentialRef: 'DSH_QUOTA_ZAI_CN_KEY',
+    description: '智谱 BigModel（open.bigmodel.cn）5小时与周额度',
+  },
+  {
+    id: 'zai',
+    label: 'Z.ai（海外）',
+    shortLabel: 'Z.ai',
+    kind: 'coding-plan',
+    credentialRefs: ['ZAI_API_KEY'],
+    piAiProviderIds: ['zai'],
     pluginCredentialRef: 'DSH_QUOTA_ZAI_KEY',
     legacyPluginCredentialRef: 'DSH_MODEL_QUOTA_ZAI_KEY',
-    description: '智谱 BigModel / Z.ai Coding Plan 5小时与周额度',
+    description: 'Z.ai 海外版（api.z.ai）5小时与周额度',
   },
   {
     id: 'kimi',
     label: 'Kimi Code',
     shortLabel: 'Kimi',
     kind: 'coding-plan',
-    credentialRefs: ['KIMI_CODING_API_KEY', 'MOONSHOT_API_KEY', 'KIMI_API_KEY'],
+    credentialRefs: ['KIMI_CODING_API_KEY', 'KIMI_CODING_KEY', 'KIMI_API_KEY'],
+    piAiProviderIds: ['kimi-coding'],
     pluginCredentialRef: 'DSH_QUOTA_KIMI_KEY',
     legacyPluginCredentialRef: 'DSH_MODEL_QUOTA_KIMI_KEY',
-    description: 'Kimi Code 5小时 / 周 / 月额度，无订阅 Key 时自动回落至 Moonshot 余额',
+    description: 'Kimi Code 订阅套餐 5小时 / 周 / 月额度（全球统一）',
+  },
+  {
+    id: 'moonshot-cn',
+    label: 'Moonshot 余额（国内）',
+    shortLabel: 'Moonshot 国内',
+    kind: 'balance',
+    credentialRefs: ['MOONSHOT_CN_API_KEY', 'MOONSHOT_API_KEY'],
+    piAiProviderIds: ['moonshotai-cn'],
+    pluginCredentialRef: 'DSH_QUOTA_MOONSHOT_CN_KEY',
+    description: '月之暗面开放平台（moonshot.cn）人民币余额',
+  },
+  {
+    id: 'moonshot',
+    label: 'Moonshot 余额（海外）',
+    shortLabel: 'Moonshot 海外',
+    kind: 'balance',
+    credentialRefs: ['MOONSHOT_AI_API_KEY', 'MOONSHOT_GLOBAL_API_KEY', 'MOONSHOT_API_KEY'],
+    piAiProviderIds: ['moonshotai'],
+    pluginCredentialRef: 'DSH_QUOTA_MOONSHOT_KEY',
+    description: 'Moonshot AI 海外版（moonshot.ai）美元余额',
   },
   {
     id: 'anthropic',
@@ -61,24 +113,25 @@ export const PROVIDER_CATALOG = [
     description: 'ChatGPT Plus / Pro 5小时与周额度（自动读取已登录的 Codex / ChatGPT 账号）',
   },
   {
-    id: 'minimax',
-    label: 'MiniMax',
-    shortLabel: 'MiniMax',
+    id: 'minimax-cn',
+    label: 'MiniMax（国内）',
+    shortLabel: 'MiniMax 国内',
     kind: 'coding-plan',
-    credentialRefs: ['MINIMAX_API_KEY'],
-    pluginCredentialRef: 'DSH_QUOTA_MINIMAX_KEY',
-    legacyPluginCredentialRef: 'DSH_MODEL_QUOTA_MINIMAX_KEY',
-    description: 'MiniMax 订阅套餐额度',
+    credentialRefs: ['MINIMAX_CN_API_KEY'],
+    piAiProviderIds: ['minimax-cn'],
+    pluginCredentialRef: 'DSH_QUOTA_MINIMAX_CN_KEY',
+    description: 'MiniMax 国内版（minimaxi.com）订阅套餐额度',
   },
   {
-    id: 'deepseek',
-    label: 'DeepSeek 余额',
-    shortLabel: 'DeepSeek',
-    kind: 'balance',
-    credentialRefs: ['DEEPSEEK_API_KEY'],
-    pluginCredentialRef: 'DSH_QUOTA_DEEPSEEK_KEY',
-    legacyPluginCredentialRef: 'DSH_MODEL_QUOTA_DEEPSEEK_KEY',
-    description: 'DeepSeek 开放平台账户余额',
+    id: 'minimax',
+    label: 'MiniMax（海外）',
+    shortLabel: 'MiniMax 海外',
+    kind: 'coding-plan',
+    credentialRefs: ['MINIMAX_API_KEY'],
+    piAiProviderIds: ['minimax'],
+    pluginCredentialRef: 'DSH_QUOTA_MINIMAX_KEY',
+    legacyPluginCredentialRef: 'DSH_MODEL_QUOTA_MINIMAX_KEY',
+    description: 'MiniMax 海外版（minimax.io）订阅套餐额度',
   },
   {
     id: 'openrouter',
@@ -86,6 +139,7 @@ export const PROVIDER_CATALOG = [
     shortLabel: 'OpenRouter',
     kind: 'balance',
     credentialRefs: ['OPENROUTER_API_KEY'],
+    piAiProviderIds: ['openrouter'],
     pluginCredentialRef: 'DSH_QUOTA_OPENROUTER_KEY',
     legacyPluginCredentialRef: 'DSH_MODEL_QUOTA_OPENROUTER_KEY',
     description: 'OpenRouter 预付积分余额与使用比例',
@@ -143,6 +197,110 @@ export const PROVIDER_CATALOG = [
 ];
 
 export const PROVIDER_BY_ID = Object.fromEntries(PROVIDER_CATALOG.map((p) => [p.id, p]));
+
+const DECIMAL_SCALE = 8;
+const DECIMAL_UNIT = 10n ** BigInt(DECIMAL_SCALE);
+const DECIMAL_CENT = 10n ** BigInt(DECIMAL_SCALE - 2);
+
+/**
+ * Parse a decimal string or number (including scientific notation like `0E-16`) into
+ * a fixed-scale BigInt (`10^8` units) without floating-point precision loss.
+ * Returns `null` when invalid.
+ */
+export function parseScaledDecimal(raw) {
+  if (raw === null || raw === undefined || typeof raw === 'boolean') return null;
+  const s = typeof raw === 'number' ? (Number.isFinite(raw) ? String(raw) : '') : String(raw).trim();
+  if (!s) return null;
+  const m = s.match(/^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:e([+-]?\d+))?$/i);
+  if (!m) return null;
+  const neg = m[1] === '-';
+  const intPart = m[2] || '0';
+  const fracPart = m[3] ?? m[4] ?? '';
+  const exp = m[5] ? Number(m[5]) : 0;
+  if (!Number.isSafeInteger(exp) || Math.abs(exp) > 100) return null;
+
+  const digits = `${intPart}${fracPart}`.replace(/^0+/, '');
+  if (!digits) return 0n;
+
+  const shift = exp - fracPart.length + DECIMAL_SCALE;
+  let scaled;
+  if (shift >= 0) {
+    scaled = BigInt(digits) * 10n ** BigInt(shift);
+  } else {
+    const divisor = 10n ** BigInt(-shift);
+    scaled = BigInt(digits) / divisor;
+    if (scaled === 0n) scaled = 1n; // Preserve non-zero sub-scale magnitude for `<¥0.01` display.
+  }
+  return neg ? -scaled : scaled;
+}
+
+/**
+ * Format a fixed-scale BigInt balance (`10^8` units) using two-decimal / sub-cent rules.
+ */
+export function formatScaledCurrency(scaled, currency = 'CNY') {
+  const sym = currency === 'USD' ? '$' : '¥';
+  if (scaled === null || scaled === undefined) return `${sym}0.00`;
+  if (scaled === 0n) return `${sym}0.00`;
+  if (scaled < 0n) {
+    const abs = -scaled;
+    if (abs < DECIMAL_CENT) return `-${sym}0.01`;
+    const cents = abs / DECIMAL_CENT;
+    const whole = cents / 100n;
+    const frac = String(cents % 100n).padStart(2, '0');
+    return `-${sym}${whole}.${frac}`;
+  }
+  if (scaled < DECIMAL_CENT) return `<${sym}0.01`;
+  const cents = scaled / DECIMAL_CENT;
+  const whole = cents / 100n;
+  const frac = String(cents % 100n).padStart(2, '0');
+  return `${sym}${whole}.${frac}`;
+}
+
+/**
+ * Build individually toggleable DeepSeek balance windows (`总额` / `余额` / `赠金`) per currency.
+ */
+export function buildDeepSeekBalanceWindows(entries) {
+  const list = Array.isArray(entries) ? entries : [];
+  const multiCurrency = list.length > 1;
+  const windows = [];
+
+  for (const entry of list) {
+    const currency = entry?.currency === 'USD' ? 'USD' : 'CNY';
+    const suffix = currency === 'CNY' ? '' : `-${currency.toLowerCase()}`;
+    const prefix = multiCurrency ? `${currency} ` : '';
+
+    const hasTotal = entry?.totalScaled !== null && entry?.totalScaled !== undefined;
+    const hasBalance = entry?.balanceScaled !== null && entry?.balanceScaled !== undefined;
+    const hasBonus = entry?.bonusScaled !== null && entry?.bonusScaled !== undefined;
+
+    if (hasTotal) {
+      windows.push({
+        id: `total${suffix}`,
+        label: `${prefix}总额`,
+        text: formatScaledCurrency(entry.totalScaled, currency),
+        resetsAt: '',
+      });
+    }
+    if (hasBalance) {
+      windows.push({
+        id: `balance${suffix}`,
+        label: `${prefix}余额`,
+        text: formatScaledCurrency(entry.balanceScaled, currency),
+        resetsAt: '',
+      });
+    }
+    if (hasBonus) {
+      windows.push({
+        id: `bonus${suffix}`,
+        label: `${prefix}赠金`,
+        text: formatScaledCurrency(entry.bonusScaled, currency),
+        resetsAt: '',
+      });
+    }
+  }
+
+  return windows;
+}
 
 /** Clamp a 0-100 percentage to one decimal place. */
 export function clampPercent(value) {

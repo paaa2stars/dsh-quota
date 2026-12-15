@@ -7,15 +7,18 @@ import { Readable } from 'node:stream';
 import vm from 'node:vm';
 
 import { matchSourcesForModel } from '../src/shared/model-map.js';
-import { formatResetCountdown, severityOfUsedPercent } from '../src/shared/format.js';
+import { formatResetCountdown, formatScaledCurrency, parseScaledDecimal, severityOfUsedPercent } from '../src/shared/format.js';
 import { parseAgyPoolPayload } from '../src/host/providers/agy-link.js';
+import { parseDeepSeekAccountBalance, queryDeepSeekAccount } from '../src/host/providers/deepseek-account.js';
 import { parseMagpieCards } from '../src/host/providers/magpie.js';
+import { detectAvailableProviders, queryProvider } from '../src/host/providers/index.js';
 import {
   parseAnthropicUsageResponse,
   parseCodexUsageResponse,
   parseDeepSeekBalanceResponse,
   parseKimiUsageResponse,
   parseMiniMaxResponse,
+  parseMoonshotBalanceResponse,
   parseOpenRouterResponse,
   parseZaiResponse,
 } from '../src/host/providers/coding-plans.js';
@@ -48,7 +51,7 @@ import {
   normalizeIntervalOption,
 } from '../src/client/settings-panel.js';
 
-function createMockHostCtx({ dshHome, credentials = {}, loaderEntries = [] } = {}) {
+function createMockHostCtx({ dshHome, credentials = {}, loaderEntries = [], deepseekAccount = null } = {}) {
   const listeners = new Map();
   const disposers = [];
   const credMap = new Map(Object.entries(credentials));
@@ -74,6 +77,9 @@ function createMockHostCtx({ dshHome, credentials = {}, loaderEntries = [] } = {
       },
     ],
   ]);
+  if (deepseekAccount) {
+    services.set('deepseekAccount', deepseekAccount);
+  }
 
   return {
     logger: { debug() {}, info() {}, warn() {} },
@@ -123,8 +129,21 @@ async function invokeApi(handler, method, subpath, body) {
   return { status, json: raw ? JSON.parse(raw) : null };
 }
 
-test('model-to-source mapper matches exact provider and proxied vendor prefixes', () => {
-  const enabled = ['agy-link', 'magpie', 'zai', 'kimi', 'anthropic', 'deepseek'];
+test('model-to-source mapper matches exact region-split providers and proxied vendor prefixes', () => {
+  const enabled = [
+    'agy-link',
+    'magpie',
+    'deepseek-account',
+    'deepseek',
+    'zai-cn',
+    'zai',
+    'kimi',
+    'moonshot-cn',
+    'moonshot',
+    'minimax-cn',
+    'minimax',
+    'anthropic',
+  ];
 
   assert.deepEqual(
     matchSourcesForModel({ provider: 'antigravity', model: 'gemini-4-neon' }, enabled),
@@ -132,7 +151,7 @@ test('model-to-source mapper matches exact provider and proxied vendor prefixes'
   );
   assert.deepEqual(
     matchSourcesForModel({ provider: 'magpie', model: 'zcode/GLM-5.4' }, enabled).sort(),
-    ['magpie', 'zai'],
+    ['magpie', 'zai', 'zai-cn'],
   );
   assert.deepEqual(
     matchSourcesForModel({ provider: 'magpie', model: 'kimi/k3.1-pro' }, enabled).sort(),
@@ -140,14 +159,42 @@ test('model-to-source mapper matches exact provider and proxied vendor prefixes'
   );
   assert.deepEqual(
     matchSourcesForModel({ provider: 'zai-coding-cn', model: 'glm-5.4' }, enabled),
+    ['zai-cn'],
+  );
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'zai', model: 'glm-5.4' }, enabled),
     ['zai'],
+  );
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'moonshotai-cn', model: 'kimi-k2' }, enabled),
+    ['moonshot-cn'],
+  );
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'moonshotai', model: 'kimi-k2' }, enabled),
+    ['moonshot'],
+  );
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'kimi-coding', model: 'k2p5' }, enabled),
+    ['kimi'],
+  );
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'minimax-cn', model: 'MiniMax-M2.5' }, enabled),
+    ['minimax-cn'],
+  );
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'minimax', model: 'MiniMax-M2.5' }, enabled),
+    ['minimax'],
+  );
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'deepseek-account', model: 'deepseek-chat' }, enabled),
+    ['deepseek-account'],
   );
   assert.deepEqual(
     matchSourcesForModel({ provider: 'deepseek-api-key', model: 'deepseek-chat' }, enabled),
     ['deepseek'],
   );
   // Disabled sources are never returned
-  assert.deepEqual(matchSourcesForModel({ provider: 'antigravity', model: 'gemini-4-neon' }, ['zai']), []);
+  assert.deepEqual(matchSourcesForModel({ provider: 'antigravity', model: 'gemini-4-neon' }, ['zai-cn']), []);
 });
 
 test('countdown & severity formatting are unified between host and client', () => {
@@ -292,7 +339,25 @@ test('provider response parsers normalize agy-link, magpie, and coding plans acc
   assert.equal(mm[0].remainingPercent, 75);
 
   const ds = parseDeepSeekBalanceResponse({ balance_infos: [{ currency: 'CNY', total_balance: '12.34' }] });
+  assert.equal(ds.length, 1);
+  assert.equal(ds[0].id, 'total');
+  assert.equal(ds[0].label, '总额');
   assert.equal(ds[0].text, '¥12.34');
+
+  const dsFull = parseDeepSeekBalanceResponse({
+    balance_infos: [{ currency: 'CNY', total_balance: '110.00', topped_up_balance: '100.00', granted_balance: '10.00' }],
+  });
+  assert.deepEqual(
+    dsFull.map((w) => [w.id, w.label, w.text]),
+    [
+      ['total', '总额', '¥110.00'],
+      ['balance', '余额', '¥100.00'],
+      ['bonus', '赠金', '¥10.00'],
+    ],
+  );
+
+  assert.equal(parseMoonshotBalanceResponse({ data: { available_balance: 25.5 } }, 'CNY')[0].text, '¥25.50');
+  assert.equal(parseMoonshotBalanceResponse({ data: { available_balance: 8.2 } }, 'USD')[0].text, '$8.20');
 
   const or = parseOpenRouterResponse({ data: { total_credits: 20, total_usage: 5 } });
   assert.equal(or[0].remainingPercent, 75);
@@ -359,12 +424,26 @@ test('credentials resolve legacy DSH_MODEL_QUOTA_* refs and accurately flag isPl
     assert.equal(describeCredentialBadge(dsDesc), '独立凭据 · DSH_MODEL_QUOTA_DEEPSEEK_KEY');
 
     // Shared DSH credential must NOT be marked isPluginManaged and must show ref name, never secret mask
-    const zaiDesc = await describeProviderCredential(ctx, 'zai');
-    assert.equal(zaiDesc.configured, true);
-    assert.equal(zaiDesc.isPluginManaged, false);
-    assert.equal(zaiDesc.ref, 'ZAI_CODING_CN_API_KEY');
-    assert.equal('mask' in zaiDesc, false);
-    assert.equal(describeCredentialBadge(zaiDesc), 'DSH 凭据 · ZAI_CODING_CN_API_KEY');
+    const zaiCnDesc = await describeProviderCredential(ctx, 'zai-cn');
+    assert.equal(zaiCnDesc.configured, true);
+    assert.equal(zaiCnDesc.isPluginManaged, false);
+    assert.equal(zaiCnDesc.ref, 'ZAI_CODING_CN_API_KEY');
+    assert.equal('mask' in zaiCnDesc, false);
+    assert.equal(describeCredentialBadge(zaiCnDesc), 'DSH 凭据 · ZAI_CODING_CN_API_KEY');
+
+    // Global Z.ai must stay unconfigured when only CN key is present
+    const zaiGlobalDesc = await describeProviderCredential(ctx, 'zai');
+    assert.equal(zaiGlobalDesc.configured, false);
+    assert.equal(describeCredentialBadge(zaiGlobalDesc), '未配置');
+
+    // DeepSeek account status badge distinguishes signed-in vs signed-out
+    const dsAccSignedOut = await describeProviderCredential(ctx, 'deepseek-account');
+    assert.equal(dsAccSignedOut.configured, false);
+    assert.equal(describeCredentialBadge(dsAccSignedOut), '未登录');
+    assert.equal(
+      describeCredentialBadge({ configured: true, source: 'dsh-account', ref: '', isPluginManaged: false }),
+      'DSH 账号登录',
+    );
 
     assert.equal(
       describeCredentialBadge({ configured: true, source: 'env', ref: 'DEEPSEEK_API_KEY', isPluginManaged: false }),
@@ -466,16 +545,17 @@ test('QuotaManager automatically refreshes ONLY the used model quota after turn 
     manager.mount();
     await manager.bootstrap();
 
-    // Both agy-link and zai should be auto-detected on first boot, and zai should carry shortLabel 'GLM'
+    // Both agy-link and zai-cn should be auto-detected on first boot, and zai-cn should carry shortLabel '智谱 GLM'
     const enabled = manager.getEnabledSourceIds();
     assert.ok(enabled.includes('agy-link'));
-    assert.ok(enabled.includes('zai'));
-    assert.equal(manager.snapshots.get('zai').items[0].shortLabel, 'GLM');
+    assert.ok(enabled.includes('zai-cn'));
+    assert.equal(enabled.includes('zai'), false);
+    assert.equal(manager.snapshots.get('zai-cn').items[0].shortLabel, '智谱 GLM');
 
     fetchedUrls.length = 0;
     events.length = 0;
 
-    // Simulate a session using Z.ai GLM-5.4 finishing its turn (running -> idle)
+    // Simulate a session using Z.ai CN GLM-5.4 finishing its turn (running -> idle)
     const fakeAgent = {
       id: 'sess-glm',
       session: { requestHeader: () => ({ config: { provider: 'zai-coding-cn', model: 'glm-5.4' } }) },
@@ -486,9 +566,9 @@ test('QuotaManager automatically refreshes ONLY the used model quota after turn 
 
     await new Promise((r) => setTimeout(r, 120));
 
-    // Only zai should have been refreshed!
+    // Only zai-cn should have been refreshed!
     assert.ok(fetchedUrls.some((u) => u.includes('bigmodel.cn')));
-    assert.ok(events.some((e) => e.type === 'updated' && e.sourceId === 'zai' && e.reason === 'turn-end'));
+    assert.ok(events.some((e) => e.type === 'updated' && e.sourceId === 'zai-cn' && e.reason === 'turn-end'));
     assert.ok(!events.some((e) => e.sourceId === 'agy-link' && e.reason === 'turn-end'));
 
     ctx.dispose();
@@ -1059,6 +1139,254 @@ test('settings page unifies copy, interval options, collapsible quota items, per
   const expandedTree = SettingsExpanded();
   assert.equal(textOf(expandedTree).includes('HiddenCard'), true);
   assert.equal(textOf(expandedTree).includes('仅显示已勾选'), true);
+});
+
+test('DeepSeek account adapter exposes toggleable total/balance/bonus windows with exact decimals', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-dsacc-'));
+  try {
+    // 1. Exact decimal arithmetic & scientific notation formatting
+    assert.equal(formatScaledCurrency(parseScaledDecimal('0E-16'), 'CNY'), '¥0.00');
+    assert.equal(formatScaledCurrency(parseScaledDecimal('0.004'), 'CNY'), '<¥0.01');
+    assert.equal(formatScaledCurrency(parseScaledDecimal('0.1') + parseScaledDecimal('0.2'), 'CNY'), '¥0.30');
+
+    // 2. Single-currency account returns 总额 / 余额 / 赠金 windows
+    const single = parseDeepSeekAccountBalance({
+      status: 'ready',
+      value: [{ currency: 'CNY', balance: '100.10' }],
+      bonusWallets: [{ currency: 'CNY', balance: '9.90' }],
+    });
+    assert.deepEqual(
+      single.map((w) => [w.id, w.label, w.text]),
+      [
+        ['total', '总额', '¥110.00'],
+        ['balance', '余额', '¥100.10'],
+        ['bonus', '赠金', '¥9.90'],
+      ],
+    );
+
+    // 3. Multi-currency account prefixes currency clearly
+    const multi = parseDeepSeekAccountBalance({
+      status: 'ready',
+      value: [{ currency: 'CNY', balance: '50' }],
+      bonusWallets: [
+        { currency: 'CNY', balance: '5' },
+        { currency: 'USD', balance: '2.5' },
+      ],
+    });
+    assert.deepEqual(
+      multi.map((w) => [w.id, w.label, w.text]),
+      [
+        ['total', 'CNY 总额', '¥55.00'],
+        ['balance', 'CNY 余额', '¥50.00'],
+        ['bonus', 'CNY 赠金', '¥5.00'],
+        ['total-usd', 'USD 总额', '$2.50'],
+        ['balance-usd', 'USD 余额', '$0.00'],
+        ['bonus-usd', 'USD 赠金', '$2.50'],
+      ],
+    );
+
+    // 4. Individual window toggling via hiddenWindowKeys works cleanly
+    const mockAccount = {
+      async getState() {
+        return { status: 'credential-stored' };
+      },
+      async getBalance(meta) {
+        assert.ok(meta.version);
+        return {
+          status: 'ready',
+          value: [{ currency: 'CNY', balance: '88.00' }],
+          bonusWallets: [{ currency: 'CNY', balance: '12.00' }],
+        };
+      },
+    };
+    const ctx = createMockHostCtx({ dshHome: dir, deepseekAccount: mockAccount });
+    const desc = await describeProviderCredential(ctx, 'deepseek-account');
+    assert.equal(desc.configured, true);
+    assert.equal(desc.source, 'dsh-account');
+    assert.equal(describeCredentialBadge(desc), 'DSH 账号登录');
+
+    const snap = await queryDeepSeekAccount(ctx);
+    assert.equal(snap.status, 'ok');
+    assert.equal(snap.items[0].windows.length, 3);
+
+    const visibleOnlyTotalAndBonus = selectVisibleEntries({
+      config: { hiddenWindowKeys: ['deepseek-account:default::balance'] },
+      sources: [snap],
+    });
+    assert.deepEqual(
+      visibleOnlyTotalAndBonus.items[0].item.windows.map((w) => [w.id, w.text]),
+      [
+        ['total', '¥100.00'],
+        ['bonus', '¥12.00'],
+      ],
+    );
+
+    // 5. Bottom bar renders text window tags (总额 / 赠金) when multiple or non-balance windows are visible
+    const mockReact = {
+      Fragment: Symbol('Fragment'),
+      createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+      useSyncExternalStore: (_, getSnap) => getSnap(),
+      useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+      useEffect: () => {},
+      useLayoutEffect: () => {},
+      useCallback: (fn) => fn,
+      useRef: (v) => ({ current: v }),
+    };
+    const prevDoc = globalThis.document;
+    globalThis.document = { body: {} };
+    try {
+      const Bar = createBottomBarComponent(mockReact, { createPortal: (n) => n }, {
+        subscribe: () => () => {},
+        getSnapshot: () => ({
+          status: 'ready',
+          config: { placement: 'bottom', displayMode: 'remaining', hiddenWindowKeys: ['deepseek-account:default::balance'] },
+          sources: [snap],
+          refreshingIds: [],
+        }),
+        load: async () => {},
+        refresh: async () => {},
+        updateConfig: async () => {},
+        openSettings: () => {},
+      });
+      const tree = Bar();
+      const collectText = (node) => {
+        if (typeof node === 'string' || typeof node === 'number') return String(node);
+        if (!node || typeof node !== 'object') return '';
+        return (node.children || []).map(collectText).join(' ');
+      };
+      const barText = collectText(tree);
+      assert.ok(barText.includes('总额'));
+      assert.ok(barText.includes('¥100.00'));
+      assert.ok(barText.includes('赠金'));
+      assert.ok(barText.includes('¥12.00'));
+      assert.equal(barText.includes('¥88.00'), false);
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('region-split providers (zai-cn/zai, kimi/moonshot-cn/moonshot, minimax-cn/minimax) coexist cleanly and migrate v1 config', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-split-'));
+  try {
+    // 1. Simultaneous CN + Global keys are independently detected and hit strictly their own endpoints
+    const ctxBoth = createMockHostCtx({
+      dshHome: dir,
+      credentials: {
+        ZAI_CODING_CN_API_KEY: 'cn-zai-key',
+        ZAI_API_KEY: 'global-zai-key',
+        MINIMAX_CN_API_KEY: 'cn-mm-key',
+        MINIMAX_API_KEY: 'global-mm-key',
+        KIMI_CODING_API_KEY: 'kimi-sub-key',
+        MOONSHOT_API_KEY: 'moonshot-key',
+      },
+      loaderEntries: [
+        { options: { config: { providers: { moonshotai: { apiKeyEnv: 'MOONSHOT_API_KEY' } } } } },
+      ],
+    });
+
+    const detected = await detectAvailableProviders(ctxBoth);
+    assert.ok(detected.includes('zai-cn'));
+    assert.ok(detected.includes('zai'));
+    assert.ok(detected.includes('minimax-cn'));
+    assert.ok(detected.includes('minimax'));
+    assert.ok(detected.includes('kimi'));
+    // Ambiguous MOONSHOT_API_KEY respects loader config: only moonshot (global) detected, not moonshot-cn
+    assert.ok(detected.includes('moonshot'));
+    assert.equal(detected.includes('moonshot-cn'), false);
+
+    const calledUrls = [];
+    const mockFetch = async (url) => {
+      calledUrls.push(String(url));
+      if (String(url).includes('bigmodel.cn') || String(url).includes('api.z.ai')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ data: { limits: [{ type: 'TOKENS_LIMIT', unit: 3, percentage: 10 }] } }),
+        };
+      }
+      if (String(url).includes('minimaxi.com') || String(url).includes('minimax.io')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ model_remains: [{ current_interval_total_count: 100, current_interval_usage_count: 20 }] }),
+        };
+      }
+      if (String(url).includes('moonshot.ai')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ data: { available_balance: 15.5 } }) };
+      }
+      return { ok: false, status: 404, text: async () => '' };
+    };
+
+    const rZaiGlobal = await queryProvider(ctxBoth, 'zai', {}, { fetchImpl: mockFetch });
+    assert.equal(rZaiGlobal.status, 'ok');
+    assert.ok(calledUrls.every((u) => u.includes('api.z.ai')));
+    calledUrls.length = 0;
+
+    const rZaiCn = await queryProvider(ctxBoth, 'zai-cn', {}, { fetchImpl: mockFetch });
+    assert.equal(rZaiCn.status, 'ok');
+    assert.ok(calledUrls.every((u) => u.includes('open.bigmodel.cn')));
+    calledUrls.length = 0;
+
+    const rMmCn = await queryProvider(ctxBoth, 'minimax-cn', {}, { fetchImpl: mockFetch });
+    assert.equal(rMmCn.status, 'ok');
+    assert.ok(calledUrls.every((u) => u.includes('minimaxi.com')));
+    calledUrls.length = 0;
+
+    const rMmGlobal = await queryProvider(ctxBoth, 'minimax', {}, { fetchImpl: mockFetch });
+    assert.equal(rMmGlobal.status, 'ok');
+    assert.ok(calledUrls.every((u) => u.includes('minimax.io')));
+    calledUrls.length = 0;
+
+    const rMoonGlobal = await queryProvider(ctxBoth, 'moonshot', {}, { fetchImpl: mockFetch });
+    assert.equal(rMoonGlobal.status, 'ok');
+    assert.equal(rMoonGlobal.items[0].windows[0].text, '$15.50');
+
+    // 2. v1 -> v2 migration moves CN-key zai/minimax/moonshot users seamlessly and enables signed-in deepseek-account
+    const migPath = join(dir, 'storages', 'v1-quota.json');
+    mkdirSync(join(dir, 'storages'), { recursive: true });
+    writeFileSync(
+      migPath,
+      JSON.stringify({
+        version: 1,
+        initialized: true,
+        itemAliases: { 'zai:default': '我的智谱' },
+        itemOrder: ['zai:default'],
+        providers: { zai: { enabled: true }, kimi: { enabled: true } },
+      }),
+    );
+
+    const migCtx = createMockHostCtx({
+      dshHome: dir,
+      credentials: { ZAI_CODING_CN_API_KEY: 'cn-only-key', MOONSHOT_API_KEY: 'ms-cn-key' },
+      deepseekAccount: {
+        async getState() {
+          return { status: 'credential-stored' };
+        },
+        async getBalance() {
+          return { status: 'ready', value: [{ currency: 'CNY', balance: '20' }], bonusWallets: [] };
+        },
+      },
+    });
+    const migStore = new QuotaConfigStore(migPath);
+    const migMgr = new QuotaManager(migCtx, migStore, { fetchImpl: mockFetch });
+    await migMgr.bootstrap();
+
+    const migrated = migStore.getSnapshot();
+    assert.equal(migrated.version, 2);
+    assert.equal(migrated.providers['zai-cn']?.enabled, true);
+    assert.equal(migrated.providers.zai?.enabled, false);
+    assert.equal(migrated.itemAliases['zai-cn:default'], '我的智谱');
+    assert.deepEqual(migrated.itemOrder, ['zai-cn:default']);
+    assert.equal(migrated.providers['moonshot-cn']?.enabled, true);
+    assert.equal(migrated.providers.kimi?.enabled, false);
+    assert.equal(migrated.providers['deepseek-account']?.enabled, true);
+    migMgr.dispose();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('built lib/index.js is a self-contained ESM bundle exporting the Cordis host plugin', async () => {

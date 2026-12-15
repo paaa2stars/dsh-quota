@@ -11,7 +11,7 @@ import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { PROVIDER_BY_ID } from '../shared/format.js';
 
-export const CONFIG_VERSION = 1;
+export const CONFIG_VERSION = 2;
 
 export function resolveDshHome(ctx) {
   try {
@@ -73,6 +73,8 @@ export function normalizeConfig(raw) {
   const base = createDefaultConfig();
   if (!raw || typeof raw !== 'object') return base;
 
+  const rawVer = Number(raw.version);
+  base.version = Number.isFinite(rawVer) && rawVer >= 1 ? Math.min(CONFIG_VERSION, Math.round(rawVer)) : 1;
   base.initialized = Boolean(raw.initialized);
   if (typeof raw.placement === 'string' && VALID_PLACEMENTS.has(raw.placement)) {
     base.placement = raw.placement;

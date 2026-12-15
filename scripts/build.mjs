@@ -26,6 +26,7 @@ const HOST_MODULES = [
   'src/host/store.js',
   'src/host/credentials.js',
   'src/host/providers/agy-link.js',
+  'src/host/providers/deepseek-account.js',
   'src/host/providers/magpie.js',
   'src/host/providers/coding-plans.js',
   'src/host/providers/index.js',

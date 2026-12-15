@@ -6,7 +6,14 @@
  * Pure parsers are exported for unit testing.
  */
 
-import { clampPercent, normalizePercent, normalizeResetAt, PROVIDER_BY_ID } from '../../shared/format.js';
+import {
+  buildDeepSeekBalanceWindows,
+  clampPercent,
+  normalizePercent,
+  normalizeResetAt,
+  parseScaledDecimal,
+  PROVIDER_BY_ID,
+} from '../../shared/format.js';
 import { resolveProviderCredential } from '../credentials.js';
 import { fetchJson } from '../net.js';
 
@@ -154,11 +161,16 @@ export function parseKimiUsageResponse(data) {
   return windows;
 }
 
-export function parseKimiBalanceResponse(data) {
+export function parseMoonshotBalanceResponse(data, currency = 'CNY') {
   const val = num(data?.data?.available_balance ?? data?.available_balance ?? data?.balance ?? data?.cash_balance);
   if (!Number.isFinite(val)) return [];
-  const win = makeTextWindow('balance', '余额', `¥${val.toFixed(2)}`);
+  const sym = currency === 'USD' ? '$' : '¥';
+  const win = makeTextWindow('balance', '余额', `${sym}${val.toFixed(2)}`);
   return win ? [win] : [];
+}
+
+export function parseKimiBalanceResponse(data) {
+  return parseMoonshotBalanceResponse(data, 'CNY');
 }
 
 export function parseAnthropicUsageResponse(data) {
@@ -253,19 +265,24 @@ export function parseMiniMaxResponse(data) {
 
 export function parseDeepSeekBalanceResponse(data) {
   const infos = Array.isArray(data?.balance_infos) ? data.balance_infos : [];
-  const windows = [];
+  const entries = [];
   for (const info of infos) {
-    const total = num(info?.total_balance);
-    if (!Number.isFinite(total)) continue;
-    const sym = info.currency === 'USD' ? '$' : '¥';
-    const win = makeTextWindow(
-      `bal-${info.currency || 'cny'}`,
-      info.currency === 'USD' ? 'USD 余额' : '余额',
-      `${sym}${total.toFixed(2)}`,
-    );
-    if (win) windows.push(win);
+    if (!info || typeof info !== 'object') continue;
+    let totalScaled = parseScaledDecimal(info.total_balance);
+    const balanceScaled = parseScaledDecimal(info.topped_up_balance);
+    const bonusScaled = parseScaledDecimal(info.granted_balance);
+    if (totalScaled === null && balanceScaled !== null && bonusScaled !== null) {
+      totalScaled = balanceScaled + bonusScaled;
+    }
+    if (totalScaled === null && balanceScaled === null && bonusScaled === null) continue;
+    entries.push({
+      currency: info.currency === 'USD' ? 'USD' : 'CNY',
+      totalScaled,
+      balanceScaled,
+      bonusScaled,
+    });
   }
-  return windows;
+  return buildDeepSeekBalanceWindows(entries);
 }
 
 export function parseOpenRouterResponse(data) {
@@ -370,25 +387,29 @@ export async function queryDirectProvider(ctx, providerId, { signal, fetchImpl =
   let result;
 
   switch (providerId) {
+    case 'zai-cn': {
+      result = await tryUrls(
+        [
+          'https://open.bigmodel.cn/api/monitor/usage/quota/limit',
+          'https://open.bigmodel.cn/api/coding/paas/v4/dashboard/billing/coding_plan/usage',
+        ],
+        bearer,
+        parseZaiResponse,
+        { signal, fetchImpl },
+      );
+      break;
+    }
+
     case 'zai': {
-      const urls =
-        cred.origin === 'https://open.bigmodel.cn'
-          ? [
-              'https://open.bigmodel.cn/api/monitor/usage/quota/limit',
-              'https://open.bigmodel.cn/api/coding/paas/v4/dashboard/billing/coding_plan/usage',
-            ]
-          : cred.origin === 'https://api.z.ai'
-            ? [
-                'https://api.z.ai/api/monitor/usage/quota/limit',
-                'https://api.z.ai/api/coding/paas/v4/dashboard/billing/coding_plan/usage',
-              ]
-            : [
-                'https://open.bigmodel.cn/api/monitor/usage/quota/limit',
-                'https://api.z.ai/api/monitor/usage/quota/limit',
-                'https://open.bigmodel.cn/api/coding/paas/v4/dashboard/billing/coding_plan/usage',
-                'https://api.z.ai/api/coding/paas/v4/dashboard/billing/coding_plan/usage',
-              ];
-      result = await tryUrls(urls, bearer, parseZaiResponse, { signal, fetchImpl });
+      result = await tryUrls(
+        [
+          'https://api.z.ai/api/monitor/usage/quota/limit',
+          'https://api.z.ai/api/coding/paas/v4/dashboard/billing/coding_plan/usage',
+        ],
+        bearer,
+        parseZaiResponse,
+        { signal, fetchImpl },
+      );
       break;
     }
 
@@ -400,15 +421,26 @@ export async function queryDirectProvider(ctx, providerId, { signal, fetchImpl =
         parseKimiUsageResponse,
         { signal, fetchImpl },
       );
-      if (!result.ok) {
-        const payg = await tryUrls(
-          ['https://api.moonshot.cn/v1/users/me/balance'],
-          bearer,
-          parseKimiBalanceResponse,
-          { signal, fetchImpl },
-        );
-        if (payg.ok) result = payg;
-      }
+      break;
+    }
+
+    case 'moonshot-cn': {
+      result = await tryUrls(
+        ['https://api.moonshot.cn/v1/users/me/balance'],
+        bearer,
+        (d) => parseMoonshotBalanceResponse(d, 'CNY'),
+        { signal, fetchImpl },
+      );
+      break;
+    }
+
+    case 'moonshot': {
+      result = await tryUrls(
+        ['https://api.moonshot.ai/v1/users/me/balance'],
+        bearer,
+        (d) => parseMoonshotBalanceResponse(d, 'USD'),
+        { signal, fetchImpl },
+      );
       break;
     }
 
@@ -436,13 +468,22 @@ export async function queryDirectProvider(ctx, providerId, { signal, fetchImpl =
       break;
     }
 
-    case 'minimax': {
+    case 'minimax-cn': {
       result = await tryUrls(
         [
           'https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains',
           'https://www.minimax.cn/v1/api/openplatform/coding_plan/remains',
-          'https://www.minimax.io/v1/token_plan/remains',
         ],
+        bearer,
+        parseMiniMaxResponse,
+        { signal, fetchImpl },
+      );
+      break;
+    }
+
+    case 'minimax': {
+      result = await tryUrls(
+        ['https://www.minimax.io/v1/token_plan/remains'],
         bearer,
         parseMiniMaxResponse,
         { signal, fetchImpl },

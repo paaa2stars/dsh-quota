@@ -8,10 +8,16 @@
  *
  * Examples:
  *   - ('antigravity', 'gemini-4-neon')       -> ['agy-link']
- *   - ('magpie', 'zcode/GLM-5.4')            -> ['magpie', 'zai'] (whichever are enabled)
- *   - ('magpie', 'kimi/k3.1-pro')            -> ['magpie', 'kimi']
- *   - ('zai-coding-cn', 'glm-5.4')           -> ['zai']
+ *   - ('deepseek-account', 'deepseek-chat')  -> ['deepseek-account']
  *   - ('deepseek-api-key', 'deepseek-chat')  -> ['deepseek']
+ *   - ('zai-coding-cn', 'glm-5.4')           -> ['zai-cn']
+ *   - ('zai', 'glm-5.4')                     -> ['zai']
+ *   - ('kimi-coding', 'k2p5')                -> ['kimi']
+ *   - ('moonshotai-cn', 'kimi-k2')           -> ['moonshot-cn']
+ *   - ('moonshotai', 'kimi-k2')              -> ['moonshot']
+ *   - ('minimax-cn', 'MiniMax-M2.5')         -> ['minimax-cn']
+ *   - ('minimax', 'MiniMax-M2.5')            -> ['minimax']
+ *   - ('magpie', 'zcode/GLM-5.4')            -> ['magpie', 'zai-cn', 'zai'] (whichever are enabled)
  *
  * @param {{ provider?: string, model?: string } | null | undefined} selection
  * @param {string[]} enabledSourceIds
@@ -40,27 +46,43 @@ export function matchSourcesForModel(selection, enabledSourceIds = []) {
     addIfEnabled('magpie');
   }
 
-  // 2. Vendor / model family matching (also covers proxied models like magpie/kimi/* or magpie/zcode/GLM-*)
+  // 2. DeepSeek (separate DSH account login vs API key)
+  if (provider === 'deepseek-account') {
+    addIfEnabled('deepseek-account');
+  } else if (provider.includes('deepseek') || /\bdeepseek\b/i.test(model)) {
+    addIfEnabled('deepseek');
+  }
+
+  // 3. Z.ai / 智谱 GLM (separate CN vs Global when provider specifies region)
   if (
-    provider.includes('zai') ||
-    provider.includes('zhipu') ||
+    provider === 'zai-coding-cn' ||
+    provider === 'zai-cn' ||
     provider.includes('bigmodel') ||
-    provider.includes('zcode') ||
-    model.startsWith('zcode/') ||
-    /\bglm[-_0-9]/i.test(model)
+    provider.includes('zhipu')
   ) {
+    addIfEnabled('zai-cn');
+  } else if (provider === 'zai' || provider.includes('z.ai')) {
+    addIfEnabled('zai');
+  } else if (provider.includes('zcode') || model.startsWith('zcode/') || /\bglm[-_0-9]/i.test(model)) {
+    addIfEnabled('zai-cn');
     addIfEnabled('zai');
   }
 
-  if (
-    provider.includes('kimi') ||
-    provider.includes('moonshot') ||
-    model.startsWith('kimi/') ||
-    /\b(kimi|moonshot|k2|k3)\b/i.test(model)
-  ) {
+  // 4. Kimi Code vs Moonshot (CN / Global)
+  if (provider === 'moonshotai-cn' || provider === 'moonshot-cn') {
+    addIfEnabled('moonshot-cn');
+  } else if (provider === 'moonshotai' || provider === 'moonshot') {
+    addIfEnabled('moonshot');
+  } else if (provider === 'kimi-coding' || provider.includes('kimi') || model.startsWith('kimi/')) {
+    addIfEnabled('kimi');
+  } else if (/\bmoonshot\b/i.test(model)) {
+    addIfEnabled('moonshot-cn');
+    addIfEnabled('moonshot');
+  } else if (/\b(kimi|k2|k3)\b/i.test(model)) {
     addIfEnabled('kimi');
   }
 
+  // 5. Anthropic / Codex
   if (
     provider === 'anthropic' ||
     provider.includes('claude') ||
@@ -78,40 +100,50 @@ export function matchSourcesForModel(selection, enabledSourceIds = []) {
     addIfEnabled('codex');
   }
 
-  if (provider.includes('minimax') || /\bminimax\b/i.test(model)) {
+  // 6. MiniMax (separate CN vs Global when provider specifies region)
+  if (provider === 'minimax-cn' || provider.includes('minimaxi')) {
+    addIfEnabled('minimax-cn');
+  } else if (provider === 'minimax') {
+    addIfEnabled('minimax');
+  } else if (/\bminimax\b/i.test(model)) {
+    addIfEnabled('minimax-cn');
     addIfEnabled('minimax');
   }
 
-  if (provider.includes('deepseek') || /\bdeepseek\b/i.test(model)) {
-    addIfEnabled('deepseek');
-  }
-
+  // 7. Other direct providers
   if (provider.includes('openrouter')) {
     addIfEnabled('openrouter');
   }
-
   if (provider.includes('siliconflow')) {
     addIfEnabled('siliconflow');
   }
-
   if (provider.includes('commandcode')) {
     addIfEnabled('commandcode');
   }
-
   if (provider.includes('cline')) {
     addIfEnabled('clinepass');
   }
-
   if (provider.includes('ollama') && !model.includes('lmstudio')) {
     addIfEnabled('ollama-cloud');
   }
-
   if (provider.includes('openkodo')) {
     addIfEnabled('openkodo');
   }
 
-  // Also check if an enabled source ID itself appears in provider or model prefix
+  // Fallback exact provider ID match for custom/direct sources (skipping explicitly routed IDs that could over-match on model names)
+  const regionSplitIds = new Set([
+    'deepseek',
+    'deepseek-account',
+    'zai',
+    'zai-cn',
+    'kimi',
+    'moonshot',
+    'moonshot-cn',
+    'minimax',
+    'minimax-cn',
+  ]);
   for (const id of enabledSourceIds) {
+    if (regionSplitIds.has(id)) continue;
     if (combined.includes(id)) matched.add(id);
   }
 

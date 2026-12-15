@@ -752,12 +752,16 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                           const tag = shortWindowTag(win);
                           const resetLabel = formatResetLabel(win.resetsAt, nowMs);
                           if (pct === null) {
+                            const showTextTag =
+                              Boolean(tag) &&
+                              ((entry.item.windows || []).length > 1 || tag !== '余额');
                             return h(
                               'span',
                               { key: win.id, className: 'dsh-q-chip-win' },
                               h(
                                 'span',
                                 { className: 'dsh-q-chip-win-meta' },
+                                showTextTag ? h('span', { className: 'dsh-q-chip-win-tag' }, tag) : null,
                                 h('span', { className: 'dsh-q-chip-val' }, win.text || '—'),
                                 resetLabel
                                   ? h('span', { className: 'dsh-q-chip-win-reset' }, resetLabel)

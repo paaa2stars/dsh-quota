@@ -9,12 +9,17 @@ const AGGREGATOR_SOURCES = new Set(['magpie', 'agy-link']);
 const SOURCE_BADGE_MAP = {
   'agy-link': 'Antigravity',
   magpie: 'Magpie',
-  zai: '智谱',
+  'deepseek-account': 'DeepSeek 账号',
+  deepseek: 'DeepSeek API',
+  'zai-cn': '智谱',
+  zai: 'Z.ai',
   kimi: 'Kimi',
+  'moonshot-cn': 'Moonshot 国内',
+  moonshot: 'Moonshot 海外',
   anthropic: 'Claude',
   codex: 'Codex',
-  minimax: 'MiniMax',
-  deepseek: 'DeepSeek',
+  'minimax-cn': 'MiniMax 国内',
+  minimax: 'MiniMax 海外',
   openrouter: 'OpenRouter',
   siliconflow: '硅基流动',
   commandcode: 'CommandCode',
@@ -151,7 +156,9 @@ export function shortWindowTag(win) {
   if (id === '5h' || /^5\s*(h|hr|hrs|hour|hours|小时(?:额度)?)$/i.test(lower)) return '5小时';
   if (id === '7d' || /^(7\s*(d|day|days|天(?:额度)?)|weekly|week|周(?:额度)?)$/i.test(lower)) return '周额度';
   if (id === 'monthly' || /^(monthly|month|月(?:度|额度)?)$/i.test(lower)) return '月额度';
+  if (id === 'total' || /^(总额|总余额|total)$/i.test(lower)) return '总额';
   if (id === 'balance' || /^(余额|balance)$/i.test(lower)) return '余额';
+  if (id === 'bonus' || /^(赠金|赠送|bonus|granted)$/i.test(lower)) return '赠金';
   if (id === 'credits' || /^(credit|credits|积分)$/i.test(lower)) return '积分';
   return label || id;
 }
@@ -163,14 +170,20 @@ export function displayWindowLabel(win) {
   if (id === '5h' || /^5\s*(h|hr|hrs|hour|hours|小时(?:额度)?)$/i.test(lower)) return '5小时额度';
   if (id === '7d' || /^(7\s*(d|day|days|天(?:额度)?)|weekly|week|周(?:额度)?)$/i.test(lower)) return '周额度';
   if (id === 'monthly' || /^(monthly|month|月(?:度|额度)?)$/i.test(lower)) return '月额度';
+  if (id === 'total' || /^(总额|总余额|total)$/i.test(lower)) return '总额';
   if (id === 'balance' || /^(余额|balance)$/i.test(lower)) return '余额';
+  if (id === 'bonus' || /^(赠金|赠送|bonus|granted)$/i.test(lower)) return '赠金';
   if (id === 'credits' || /^(credit|credits|积分)$/i.test(lower)) return '积分';
   return label || id;
 }
 
 export function describeCredentialBadge(cred) {
-  if (!cred || !cred.configured) return '未配置';
+  if (!cred || !cred.configured) {
+    if (cred?.source === 'dsh-account-signed-out') return '未登录';
+    return '未配置';
+  }
   if (cred.source === 'local-pool') return '本地账号池';
+  if (cred.source === 'dsh-account') return 'DSH 账号登录';
   const ref = typeof cred.ref === 'string' ? cred.ref.trim() : '';
   if (cred.isPluginManaged) {
     return ref ? `独立凭据 · ${ref}` : '已配置独立凭据';

@@ -55,6 +55,57 @@ export async function resolveRef(ctx, refName) {
 }
 
 /**
+ * Inspect DSH's Cordis loader config for a `llm-pi-ai` provider's configured `apiKeyEnv`.
+ */
+export function discoverPiAiApiKeyRefs(ctx, piAiProviderIds = []) {
+  if (!Array.isArray(piAiProviderIds) || piAiProviderIds.length === 0) return [];
+  const refs = [];
+  try {
+    const loader = ctx?.get?.('loader') ?? ctx?.loader;
+    if (!loader || typeof loader.entries !== 'function') return [];
+    for (const entry of loader.entries()) {
+      const cfg = entry?.options?.config ?? entry?.config;
+      if (!cfg || typeof cfg !== 'object') continue;
+      for (const pid of piAiProviderIds) {
+        const directEnv = cfg?.providers?.[pid]?.apiKeyEnv;
+        if (typeof directEnv === 'string' && directEnv.trim() && !refs.includes(directEnv.trim())) {
+          refs.push(directEnv.trim());
+        }
+        if (cfg.provider === pid && typeof cfg.apiKeyEnv === 'string' && cfg.apiKeyEnv.trim()) {
+          const envName = cfg.apiKeyEnv.trim();
+          if (!refs.includes(envName)) refs.push(envName);
+        }
+      }
+    }
+  } catch {
+    // Ignore loader introspection errors.
+  }
+  return refs;
+}
+
+/**
+ * Check whether a given `llm-pi-ai` provider ID is explicitly configured in DSH's Cordis loader.
+ */
+export function hasPiAiProviderConfigured(ctx, piAiProviderId) {
+  if (!piAiProviderId) return false;
+  try {
+    const loader = ctx?.get?.('loader') ?? ctx?.loader;
+    if (!loader || typeof loader.entries !== 'function') return false;
+    for (const entry of loader.entries()) {
+      const cfg = entry?.options?.config ?? entry?.config;
+      if (!cfg || typeof cfg !== 'object') continue;
+      if (cfg?.providers && Object.prototype.hasOwnProperty.call(cfg.providers, piAiProviderId)) {
+        return true;
+      }
+      if (cfg.provider === piAiProviderId) return true;
+    }
+  } catch {
+    // Ignore.
+  }
+  return false;
+}
+
+/**
  * Resolve the credential for a given quota provider ID.
  * Returns `{ value, source, ref?, extra? }` or `null`.
  */
@@ -63,40 +114,42 @@ export async function resolveProviderCredential(ctx, providerId, { extraRefs = [
   if (!meta) return null;
 
   const refs = [];
-  if (meta.pluginCredentialRef) refs.push(meta.pluginCredentialRef);
-  if (meta.legacyPluginCredentialRef) refs.push(meta.legacyPluginCredentialRef);
+  const pushRef = (ref) => {
+    if (typeof ref === 'string' && ref && !refs.includes(ref)) refs.push(ref);
+  };
+  pushRef(meta.pluginCredentialRef);
+  pushRef(meta.legacyPluginCredentialRef);
   if (Array.isArray(extraRefs)) {
-    for (const ref of extraRefs) {
-      if (typeof ref === 'string' && ref && !refs.includes(ref)) refs.push(ref);
-    }
+    for (const ref of extraRefs) pushRef(ref);
+  }
+  for (const ref of discoverPiAiApiKeyRefs(ctx, meta.piAiProviderIds)) {
+    pushRef(ref);
   }
   if (Array.isArray(meta.credentialRefs)) {
-    for (const ref of meta.credentialRefs) {
-      if (!refs.includes(ref)) refs.push(ref);
-    }
+    for (const ref of meta.credentialRefs) pushRef(ref);
   }
 
   for (const ref of refs) {
     const hit = await resolveRef(ctx, ref);
     if (hit) {
-      return {
-        ...hit,
-        ...(ref === 'ZAI_CODING_CN_API_KEY' ? { origin: 'https://open.bigmodel.cn' } : {}),
-      };
+      return hit;
     }
   }
 
-  // Provider-specific ambient local auth files (read-only)
-  if (providerId === 'zai') {
-    // Check Z.ai Claude Code helper settings (~/.claude/settings.json)
+  // Provider-specific ambient local auth files (read-only), split strictly by region origin
+  if (providerId === 'zai-cn' || providerId === 'zai') {
+    const expectedUrl =
+      providerId === 'zai-cn'
+        ? 'https://open.bigmodel.cn/api/anthropic'
+        : 'https://api.z.ai/api/anthropic';
     const envUrl = String(process.env.ANTHROPIC_BASE_URL || '').trim().replace(/\/$/, '');
-    if (envUrl === 'https://open.bigmodel.cn/api/anthropic' || envUrl === 'https://api.z.ai/api/anthropic') {
+    if (envUrl === expectedUrl) {
       const tok = cleanSecret(process.env.ANTHROPIC_AUTH_TOKEN);
       if (tok) return { value: tok, ref: 'ANTHROPIC_AUTH_TOKEN', source: 'env', origin: new URL(envUrl).origin };
     }
     const claudeSettings = readJsonSmall(join(homedir(), '.claude', 'settings.json'));
     const cfgUrl = String(claudeSettings?.env?.ANTHROPIC_BASE_URL || '').trim().replace(/\/$/, '');
-    if (cfgUrl === 'https://open.bigmodel.cn/api/anthropic' || cfgUrl === 'https://api.z.ai/api/anthropic') {
+    if (cfgUrl === expectedUrl) {
       const tok = cleanSecret(claudeSettings?.env?.ANTHROPIC_AUTH_TOKEN);
       if (tok) {
         return { value: tok, ref: 'ANTHROPIC_AUTH_TOKEN', source: 'claude-settings', origin: new URL(cfgUrl).origin };
@@ -191,6 +244,20 @@ export async function describeProviderCredential(ctx, providerId, options = {}) 
   if (!meta) return { configured: false, source: 'none', ref: '', isPluginManaged: false };
   if (providerId === 'agy-link') {
     return { configured: true, source: 'local-pool', ref: '', isPluginManaged: false };
+  }
+  if (providerId === 'deepseek-account') {
+    try {
+      const account = ctx?.get?.('deepseekAccount') ?? ctx?.deepseekAccount;
+      if (account && typeof account.getState === 'function') {
+        const state = await account.getState();
+        if (state?.status === 'credential-stored') {
+          return { configured: true, source: 'dsh-account', ref: '', isPluginManaged: false };
+        }
+      }
+    } catch {
+      // Fall through to signed-out status.
+    }
+    return { configured: false, source: 'dsh-account-signed-out', ref: '', isPluginManaged: false };
   }
 
   const resolved = await resolveProviderCredential(ctx, providerId, options);
