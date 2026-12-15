@@ -32,9 +32,9 @@ import {
 } from './rings.js';
 
 const PLACEMENT_OPTIONS = [
-  { id: 'corner', label: '浮窗' },
   { id: 'sidebar', label: '侧栏' },
   { id: 'bottom', label: '底栏' },
+  { id: 'corner', label: '浮窗' },
 ];
 
 function useNowTick(intervalMs, React) {

@@ -599,15 +599,16 @@ test('client helpers: displayShortName, badge deduplication, urgent window selec
   assert.deepEqual(collectTagTexts(chipTree), ['5小时额度', '周额度', '月额度']);
 
   // 5c. Corner, sidebar (expanded card & narrow popover), and bottom bar all use full "剩余" / "已用" labels
-  const findDisplayModeLabels = (node) => {
+  //     and order placement buttons as 侧栏 / 底栏 / 浮窗 (left-to-right spatial order)
+  const findGroupButtonLabels = (node, ariaLabel) => {
     if (!node || typeof node !== 'object') return null;
-    if (node.props?.['aria-label'] === '显示方式') {
+    if (node.props?.['aria-label'] === ariaLabel) {
       return (node.children || [])
         .filter((c) => c && typeof c === 'object' && c.type === 'button')
         .map((btn) => (btn.children || []).join(''));
     }
     for (const child of node.children || []) {
-      const found = findDisplayModeLabels(child);
+      const found = findGroupButtonLabels(child, ariaLabel);
       if (found) return found;
     }
     return null;
@@ -657,10 +658,14 @@ test('client helpers: displayShortName, badge deduplication, urgent window selec
     });
 
     const Corner = createCornerWidgetComponent(makeMockReact(), makeStore('corner'));
-    assert.deepEqual(findDisplayModeLabels(Corner()), ['剩余', '已用']);
+    const cornerTree = Corner();
+    assert.deepEqual(findGroupButtonLabels(cornerTree, '显示方式'), ['剩余', '已用']);
+    assert.deepEqual(findGroupButtonLabels(cornerTree, '显示位置'), ['侧栏', '底栏', '浮窗']);
 
     const SidebarWide = createSidebarWidgetComponent(makeMockReact(), mockReactDOM, makeStore('sidebar'));
-    assert.deepEqual(findDisplayModeLabels(SidebarWide({ wide: true })), ['剩余', '已用']);
+    const sidebarWideTree = SidebarWide({ wide: true });
+    assert.deepEqual(findGroupButtonLabels(sidebarWideTree, '显示方式'), ['剩余', '已用']);
+    assert.deepEqual(findGroupButtonLabels(sidebarWideTree, '显示位置'), ['侧栏', '底栏', '浮窗']);
 
     // For narrow sidebar popover: useState #0 is nowMs (from useNowTick), #1 is popoverOpen
     const SidebarNarrow = createSidebarWidgetComponent(
@@ -668,7 +673,9 @@ test('client helpers: displayShortName, badge deduplication, urgent window selec
       mockReactDOM,
       makeStore('sidebar'),
     );
-    assert.deepEqual(findDisplayModeLabels(SidebarNarrow({ wide: false })), ['剩余', '已用']);
+    const sidebarNarrowTree = SidebarNarrow({ wide: false });
+    assert.deepEqual(findGroupButtonLabels(sidebarNarrowTree, '显示方式'), ['剩余', '已用']);
+    assert.deepEqual(findGroupButtonLabels(sidebarNarrowTree, '显示位置'), ['侧栏', '底栏', '浮窗']);
 
     // For bottom bar quick menu: useState #0 is nowMs, #1 is selected, #2 is menuOpen
     const BottomBar = createBottomBarComponent(
@@ -676,7 +683,9 @@ test('client helpers: displayShortName, badge deduplication, urgent window selec
       mockReactDOM,
       makeStore('bottom'),
     );
-    assert.deepEqual(findDisplayModeLabels(BottomBar()), ['剩余', '已用']);
+    const bottomBarTree = BottomBar();
+    assert.deepEqual(findGroupButtonLabels(bottomBarTree, '显示方式'), ['剩余', '已用']);
+    assert.deepEqual(findGroupButtonLabels(bottomBarTree, '显示位置'), ['侧栏', '底栏', '浮窗']);
   } finally {
     globalThis.document = prevDoc;
   }
