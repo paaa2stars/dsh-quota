@@ -274,7 +274,7 @@ export function parseOpenRouterResponse(data) {
   const used = num(d?.total_usage ?? d?.usage);
   if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(used)) return [];
   const remaining = Math.max(0, total - used);
-  const win = makePctWindow('credits', 'Credits', (used / total) * 100, '', `$${remaining.toFixed(2)} / $${total.toFixed(2)}`);
+  const win = makePctWindow('credits', '积分', (used / total) * 100, '', `$${remaining.toFixed(2)} / $${total.toFixed(2)}`);
   return win ? [win] : [];
 }
 
@@ -301,7 +301,7 @@ export function parseCommandCodeResponse(data) {
   }
   const rem = num(d.remainingCredits ?? d.remaining ?? d.balance);
   if (Number.isFinite(rem)) {
-    windows.push(makeTextWindow('credits', 'Credits', `${rem}`));
+    windows.push(makeTextWindow('credits', '积分', `${rem}`));
   }
   return windows.filter(Boolean);
 }
@@ -352,7 +352,7 @@ async function tryUrls(urls, headers, parseFn, { signal, fetchImpl }) {
 export async function queryDirectProvider(ctx, providerId, { signal, fetchImpl = fetch } = {}) {
   const meta = PROVIDER_BY_ID[providerId];
   const label = meta?.label || providerId;
-  const shortLabel = label;
+  const shortLabel = meta?.shortLabel || label;
 
   const cred = await resolveProviderCredential(ctx, providerId);
   if (!cred) {
@@ -524,7 +524,7 @@ export async function queryDirectProvider(ctx, providerId, { signal, fetchImpl =
     }
 
     default:
-      result = { ok: false, message: `不支持的额度渠道: ${providerId}` };
+      result = { ok: false, message: `不支持的数据源: ${providerId}` };
   }
 
   if (!result.ok) {

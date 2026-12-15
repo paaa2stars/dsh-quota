@@ -1,12 +1,12 @@
 /**
- * Authenticated HTTP + SSE API routes for `dsh-model-quota` mounted under `/dsh-model-quota/api`.
+ * Authenticated HTTP + SSE API routes for `dsh-quota` mounted under `/dsh-quota/api`.
  * Protected by DSH's `auth: 'required'` policy.
  */
 
 import { PROVIDER_BY_ID } from '../shared/format.js';
 import { saveProviderCredential } from './credentials.js';
 
-export const API_PREFIX = '/dsh-model-quota/api';
+export const API_PREFIX = '/dsh-quota/api';
 const MAX_BODY_BYTES = 128 * 1024;
 
 async function readJsonBody(req) {
@@ -43,7 +43,7 @@ function sendJson(res, status, data) {
 }
 
 /**
- * Create the HTTP request handler for `/dsh-model-quota/api/*`.
+ * Create the HTTP request handler for `/dsh-quota/api/*`.
  */
 export function createApiHandler(ctx, manager, store) {
   return async function handleApiRequest(req, res) {

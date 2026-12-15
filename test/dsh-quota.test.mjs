@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
@@ -19,10 +19,23 @@ import {
   parseOpenRouterResponse,
   parseZaiResponse,
 } from '../src/host/providers/coding-plans.js';
+import { describeProviderCredential, resolveProviderCredential, saveProviderCredential } from '../src/host/credentials.js';
 import { QuotaConfigStore } from '../src/host/store.js';
 import { QuotaManager } from '../src/host/manager.js';
 import { API_PREFIX, createApiHandler } from '../src/host/routes.js';
-import { displayPct, healthLevelOfWindow, openModelQuotaSettings, shortWindowTag } from '../src/client/api.js';
+import {
+  describeCredentialBadge,
+  displayNameOfItem,
+  displayPct,
+  displayWindowLabel,
+  formatResetLabel,
+  healthLevelOfWindow,
+  mostUrgentWindowOf,
+  openQuotaSettings,
+  selectVisibleEntries,
+  shortWindowTag,
+  shouldShowSourceBadge,
+} from '../src/client/api.js';
 
 function createMockHostCtx({ dshHome, credentials = {}, loaderEntries = [] } = {}) {
   const listeners = new Map();
@@ -126,18 +139,20 @@ test('model-to-source mapper matches exact provider and proxied vendor prefixes'
   assert.deepEqual(matchSourcesForModel({ provider: 'antigravity', model: 'gemini-4-neon' }, ['zai']), []);
 });
 
-test('countdown & severity formatting', () => {
+test('countdown & severity formatting are unified between host and client', () => {
   const base = Date.parse('2026-12-15T10:00:00Z');
   assert.equal(formatResetCountdown('2026-12-15T10:25:00Z', base), '25m 后重置');
-  assert.equal(formatResetCountdown('2026-12-15T12:15:00Z', base), '2h 15m 后重置');
-  assert.equal(formatResetCountdown('2026-12-17T13:00:00Z', base), '2d 3h 后重置');
+  assert.equal(formatResetCountdown('2026-12-15T12:15:00Z', base), '2h15m 后重置');
+  assert.equal(formatResetCountdown('2026-12-17T13:00:00Z', base), '2d3h 后重置');
+  assert.equal(formatResetLabel('2026-12-15T12:15:00Z', base), '2h15m 后重置');
+  assert.equal(formatResetLabel('2026-12-15T09:59:00Z', base), '即将重置');
   assert.equal(severityOfUsedPercent(50), 'ok');
   assert.equal(severityOfUsedPercent(75), 'warn');
   assert.equal(severityOfUsedPercent(90), 'danger');
 });
 
 test('provider response parsers normalize agy-link, magpie, and coding plans accurately', () => {
-  // 1. agy-link pool.json
+  // 1. agy-link pool.json (Claude / GPT no longer have redundant "(AGY)" suffix)
   const agy = parseAgyPoolPayload({
     accounts: [
       {
@@ -165,6 +180,8 @@ test('provider response parsers normalize agy-link, magpie, and coding plans acc
   });
   assert.equal(agy.items.length, 2);
   assert.equal(agy.items[0].shortLabel, 'Gemini');
+  assert.equal(agy.items[1].groupLabel, 'Claude');
+  assert.equal(agy.items[1].shortLabel, 'Claude');
   assert.equal(agy.items[0].windows[0].remainingPercent, 82);
   assert.equal(agy.items[0].windows[1].remainingPercent, 75);
 
@@ -211,7 +228,7 @@ test('provider response parsers normalize agy-link, magpie, and coding plans acc
     ],
   });
   assert.equal(magpie.length, 2);
-  assert.equal(magpie[0].windows.length, 3); // aside notice filtered out; 0/12000 windows still get 100% ring
+  assert.equal(magpie[0].windows.length, 3);
   assert.equal(magpie[0].windows[0].resetsAt, '2026-12-15T15:00:00.000Z');
   assert.equal(magpie[0].windows[1].usedPercent, 0);
   assert.equal(magpie[0].windows[1].remainingPercent, 100);
@@ -245,7 +262,7 @@ test('provider response parsers normalize agy-link, magpie, and coding plans acc
   assert.equal(kimi[0].remainingPercent, 80);
   assert.equal(kimi[1].remainingPercent, 75);
 
-  // 5. Anthropic, Codex, MiniMax, DeepSeek, OpenRouter
+  // 5. Anthropic, Codex, MiniMax, DeepSeek, OpenRouter (Credits localized to 积分)
   const anth = parseAnthropicUsageResponse({ five_hour: { utilization: 0.42, resets_at: '2026-12-15T18:00:00Z' } });
   assert.equal(anth[0].remainingPercent, 58);
 
@@ -268,10 +285,88 @@ test('provider response parsers normalize agy-link, magpie, and coding plans acc
 
   const or = parseOpenRouterResponse({ data: { total_credits: 20, total_usage: 5 } });
   assert.equal(or[0].remainingPercent, 75);
+  assert.equal(or[0].label, '积分');
+});
+
+test('QuotaConfigStore automatically reads and migrates legacy model-quota.json', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-legacy-'));
+  try {
+    const storages = join(dir, 'storages');
+    mkdirSync(storages, { recursive: true });
+    const legacyPath = join(storages, 'model-quota.json');
+    const newPath = join(storages, 'quota.json');
+    writeFileSync(
+      legacyPath,
+      JSON.stringify({
+        version: 1,
+        initialized: true,
+        placement: 'bottom',
+        displayMode: 'used',
+        itemAliases: { 'zai:default': '我的智谱' },
+        providers: { zai: { enabled: true } },
+      }),
+    );
+
+    const store = new QuotaConfigStore(newPath);
+    assert.equal(store.loadedFromLegacy, true);
+    assert.equal(store.getSnapshot().placement, 'bottom');
+    assert.equal(store.getSnapshot().displayMode, 'used');
+    assert.deepEqual(store.getSnapshot().itemAliases, { 'zai:default': '我的智谱' });
+    assert.equal(existsSync(newPath), false);
+
+    const migrated = await store.migrateLegacyIfNeeded();
+    assert.equal(migrated, true);
+    assert.equal(existsSync(newPath), true);
+    assert.equal(existsSync(legacyPath), true); // Legacy file preserved as backup
+    assert.equal(JSON.parse(readFileSync(newPath, 'utf8')).placement, 'bottom');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('credentials resolve legacy DSH_MODEL_QUOTA_* refs and accurately flag isPluginManaged', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-cred-'));
+  try {
+    // 1. Legacy plugin-managed ref
+    const ctx = createMockHostCtx({
+      dshHome: dir,
+      credentials: {
+        DSH_MODEL_QUOTA_DEEPSEEK_KEY: 'sk-legacy-123456',
+        ZAI_CODING_CN_API_KEY: 'sk-dsh-shared-9999',
+      },
+    });
+
+    const legacyResolved = await resolveProviderCredential(ctx, 'deepseek');
+    assert.equal(legacyResolved.value, 'sk-legacy-123456');
+    assert.equal(legacyResolved.ref, 'DSH_MODEL_QUOTA_DEEPSEEK_KEY');
+
+    const dsDesc = await describeProviderCredential(ctx, 'deepseek');
+    assert.equal(dsDesc.configured, true);
+    assert.equal(dsDesc.isPluginManaged, true);
+    assert.match(describeCredentialBadge(dsDesc), /^已单独配置/);
+
+    // Shared DSH credential must NOT be marked isPluginManaged (fixes spurious "清除自填凭据" button)
+    const zaiDesc = await describeProviderCredential(ctx, 'zai');
+    assert.equal(zaiDesc.configured, true);
+    assert.equal(zaiDesc.isPluginManaged, false);
+    assert.match(describeCredentialBadge(zaiDesc), /^已复用 DSH 凭据/);
+
+    // Clearing deepseek credential unsets both new and legacy refs
+    await saveProviderCredential(ctx, 'deepseek', '');
+    assert.equal(ctx._credMap.has('DSH_MODEL_QUOTA_DEEPSEEK_KEY'), false);
+    assert.equal(ctx._credMap.has('DSH_QUOTA_DEEPSEEK_KEY'), false);
+
+    // Saving a new credential stores it under DSH_QUOTA_*
+    const saved = await saveProviderCredential(ctx, 'deepseek', 'sk-new-abcdef1234');
+    assert.equal(saved.ref, 'DSH_QUOTA_DEEPSEEK_KEY');
+    assert.equal(ctx._credMap.get('DSH_QUOTA_DEEPSEEK_KEY'), 'sk-new-abcdef1234');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('QuotaManager automatically refreshes ONLY the used model quota after turn completion', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-mq-mgr-'));
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-mgr-'));
   try {
     mkdirSync(join(dir, 'agy-accounts'), { recursive: true });
     writeFileSync(
@@ -304,7 +399,7 @@ test('QuotaManager automatically refreshes ONLY the used model quota after turn 
       dshHome: dir,
       credentials: { ZAI_CODING_CN_API_KEY: 'test-zai-key' },
     });
-    const store = new QuotaConfigStore(join(dir, 'storages', 'model-quota.json'));
+    const store = new QuotaConfigStore(join(dir, 'storages', 'quota.json'));
     const manager = new QuotaManager(ctx, store, {
       fetchImpl: mockFetch,
       turnSettleMs: 30,
@@ -316,10 +411,11 @@ test('QuotaManager automatically refreshes ONLY the used model quota after turn 
     manager.mount();
     await manager.bootstrap();
 
-    // Both agy-link and zai should be auto-detected on first boot
+    // Both agy-link and zai should be auto-detected on first boot, and zai should carry shortLabel 'GLM'
     const enabled = manager.getEnabledSourceIds();
     assert.ok(enabled.includes('agy-link'));
     assert.ok(enabled.includes('zai'));
+    assert.equal(manager.snapshots.get('zai').items[0].shortLabel, 'GLM');
 
     fetchedUrls.length = 0;
     events.length = 0;
@@ -347,10 +443,10 @@ test('QuotaManager automatically refreshes ONLY the used model quota after turn 
 });
 
 test('HTTP API supports state, config, credential save (no secret leak), and refresh', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-mq-api-'));
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-api-'));
   try {
     const ctx = createMockHostCtx({ dshHome: dir });
-    const store = new QuotaConfigStore(join(dir, 'storages', 'model-quota.json'));
+    const store = new QuotaConfigStore(join(dir, 'storages', 'quota.json'));
     const mockFetch = async () => ({
       ok: true,
       status: 200,
@@ -371,6 +467,7 @@ test('HTTP API supports state, config, credential save (no secret leak), and ref
     const dsProv = rCred.json.providers.find((p) => p.id === 'deepseek');
     assert.equal(dsProv.enabled, true);
     assert.equal(dsProv.credential.configured, true);
+    assert.equal(dsProv.credential.isPluginManaged, true);
 
     // Update display mode, placement, aliases, and fine-grained item/window filters
     const rCfg = await invokeApi(handler, 'POST', '/config', {
@@ -422,14 +519,49 @@ test('HTTP API supports state, config, credential save (no secret leak), and ref
   }
 });
 
-test('shortWindowTag preserves full model names and openModelQuotaSettings uses entry.store', () => {
+test('client helpers: displayShortName, badge deduplication, urgent window selection, tags, and openQuotaSettings', () => {
+  // 1. displayNameOfItem respects preferShort
+  const zaiItem = { id: 'zai:default', groupLabel: '智谱 GLM / Z.ai', shortLabel: 'GLM' };
+  assert.equal(displayNameOfItem(zaiItem, {}, false), '智谱 GLM / Z.ai');
+  assert.equal(displayNameOfItem(zaiItem, {}, true), 'GLM');
+  assert.equal(displayNameOfItem(zaiItem, { 'zai:default': '主力号' }, true), '主力号');
+
+  // 2. Source badge shown only for aggregators or custom-aliased single sources
+  assert.equal(shouldShowSourceBadge('minimax', 'MiniMax', 'MiniMax', false), false);
+  assert.equal(shouldShowSourceBadge('deepseek', 'DeepSeek 余额', 'DeepSeek', false), false);
+  assert.equal(shouldShowSourceBadge('minimax', '主力号', 'MiniMax', true), true);
+  assert.equal(shouldShowSourceBadge('magpie', 'ZCode', 'Magpie', false), true);
+  assert.equal(shouldShowSourceBadge('agy-link', 'Claude', 'Antigravity', false), true);
+
+  // 3. selectVisibleEntries wires displayShortName & showBadge
+  const { items } = selectVisibleEntries({
+    config: { itemAliases: {} },
+    sources: [
+      { sourceId: 'zai', label: '智谱 GLM / Z.ai', items: [zaiItem] },
+      { sourceId: 'agy-link', label: 'Antigravity', items: [{ id: 'agy:1:anthropic', groupLabel: 'Claude', shortLabel: 'Claude', windows: [] }] },
+    ],
+  });
+  assert.equal(items[0].displayShortName, 'GLM');
+  assert.equal(items[0].showBadge, false);
+  assert.equal(items[1].showBadge, true);
+
+  // 4. mostUrgentWindowOf picks the window with the lowest remaining percent
+  const urgent = mostUrgentWindowOf([
+    { id: '5h', label: '5小时', remainingPercent: 95, usedPercent: 5 },
+    { id: '7d', label: '周', remainingPercent: 12, usedPercent: 88 },
+  ]);
+  assert.equal(urgent.win.id, '7d');
+  assert.equal(urgent.remaining, 12);
+
+  // 5. Window tags & localized display labels
   assert.equal(shortWindowTag({ id: 'claude-opus-5-5', label: 'Claude Opus 5.5' }), 'Claude Opus 5.5');
   assert.equal(shortWindowTag({ id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' }), 'Gemini 4 Carbon');
-  assert.equal(shortWindowTag({ id: '5h', label: '5 hours' }), '5h');
+  assert.equal(shortWindowTag({ id: '5h', label: '5 hours' }), '5小时');
   assert.equal(shortWindowTag({ id: '7d', label: '7 days' }), '周');
   assert.equal(shortWindowTag({ id: 'monthly', label: '月额度' }), '月');
+  assert.equal(displayWindowLabel({ id: 'credits', label: 'Credits' }), '积分');
 
-  // Verify DSH SlotCore real shape: store is directly on entry.store (not entry.options.store)
+  // 6. Verify DSH SlotCore real shape: store is directly on entry.store (not entry.options.store)
   let openedSection = null;
   const fakeSlots = {
     entriesOfSlot(name) {
@@ -451,21 +583,28 @@ test('shortWindowTag preserves full model names and openModelQuotaSettings uses 
       ];
     },
   };
-  assert.equal(openModelQuotaSettings(null, fakeSlots), true);
-  assert.equal(openedSection, 'model-quota');
+  assert.equal(openQuotaSettings(null, fakeSlots), true);
+  assert.equal(openedSection, 'quota');
 });
 
-test('client displayPct & healthLevelOfWindow derive ring percentage from ratio text fallback (e.g. 0 / 12000)', () => {
+test('client displayPct & 3-tier healthLevelOfWindow derive ring percentage from ratio text fallback', () => {
   // Even when a host snapshot omits usedPercent (e.g. ZCode 5h reset to 0 / 12000), client still renders 100% ring.
   const zcodeResetWin = { id: '5-hours', label: '5 hours', text: '0 / 12000', resetsAt: '' };
   assert.equal(displayPct(zcodeResetWin, 'remaining'), 100);
   assert.equal(displayPct(zcodeResetWin, 'used'), 0);
-  assert.equal(healthLevelOfWindow(zcodeResetWin), 'high');
+  assert.equal(healthLevelOfWindow(zcodeResetWin), 'ok');
+
+  // 40% remaining is 'ok' under 3-color traffic-light scheme (no confusing blue tier)
+  const midWin = { id: '5h', label: '5小时', usedPercent: 60, remainingPercent: 40 };
+  assert.equal(healthLevelOfWindow(midWin), 'ok');
 
   const partialWin = { id: '5-hours', label: '5 hours', text: '9,600 / 12,000', resetsAt: '' };
   assert.equal(displayPct(partialWin, 'remaining'), 20);
   assert.equal(displayPct(partialWin, 'used'), 80);
   assert.equal(healthLevelOfWindow(partialWin), 'warn');
+
+  const dangerWin = { id: '7d', label: '周', usedPercent: 90, remainingPercent: 10 };
+  assert.equal(healthLevelOfWindow(dangerWin), 'danger');
 
   // Non-ratio currency balance stays text-only
   const balanceWin = { id: 'balance', label: '余额', text: '¥18.50', resetsAt: '' };
@@ -475,14 +614,14 @@ test('client displayPct & healthLevelOfWindow derive ring percentage from ratio 
 
 test('built lib/index.js is a self-contained ESM bundle exporting the Cordis host plugin', async () => {
   const hostMod = await import('../lib/index.js');
-  assert.equal(hostMod.name, 'dsh-model-quota');
+  assert.equal(hostMod.name, 'dsh-quota');
   assert.ok(Array.isArray(hostMod.inject));
   assert.equal(typeof hostMod.apply, 'function');
-  assert.equal(hostMod.default?.name, 'dsh-model-quota');
+  assert.equal(hostMod.default?.name, 'dsh-quota');
   assert.equal(typeof hostMod.default?.apply, 'function');
 });
 
-test('built lib/client.js loads via window.__ModuleLoader__ and mounts shell.bottom & settings.models.footer', () => {
+test('built lib/client.js loads via window.__ModuleLoader__ and mounts all dsh-quota slots', () => {
   const code = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8');
   let registered = null;
   const sandbox = {
@@ -504,7 +643,7 @@ test('built lib/client.js loads via window.__ModuleLoader__ and mounts shell.bot
   };
   vm.runInNewContext(code, sandbox);
   assert.ok(registered);
-  assert.equal(registered.id, 'dsh-model-quota');
+  assert.equal(registered.id, 'dsh-quota');
 
   const plugin = registered.factory((id) => {
     if (id === 'react') return { createElement: () => null, Fragment: Symbol('Fragment') };
@@ -532,9 +671,9 @@ test('built lib/client.js loads via window.__ModuleLoader__ and mounts shell.bot
     },
   });
 
-  assert.ok(slots.some((s) => s.name === 'shell.overlay' && s.id === 'dsh-model-quota.corner'));
-  assert.ok(slots.some((s) => s.name === 'sidebar.footer.action' && s.id === 'dsh-model-quota.sidebar'));
-  assert.ok(slots.some((s) => s.name === 'shell.bottom' && s.id === 'dsh-model-quota.bar'));
-  assert.ok(slots.some((s) => s.name === 'settings.section' && s.id === 'model-quota'));
-  assert.ok(slots.some((s) => s.name === 'settings.section.icon' && s.id === 'model-quota'));
+  assert.ok(slots.some((s) => s.name === 'shell.overlay' && s.id === 'dsh-quota.corner'));
+  assert.ok(slots.some((s) => s.name === 'sidebar.footer.action' && s.id === 'dsh-quota.sidebar'));
+  assert.ok(slots.some((s) => s.name === 'shell.bottom' && s.id === 'dsh-quota.bar'));
+  assert.ok(slots.some((s) => s.name === 'settings.section' && s.id === 'quota'));
+  assert.ok(slots.some((s) => s.name === 'settings.section.icon' && s.id === 'quota'));
 });

@@ -1,7 +1,7 @@
 {
-  "name": "dsh-model-quota",
-  "version": "0.3.5",
-  "description": "Clean, native always-visible model subscription quota bar for DeepSeek Harness with automatic post-turn refresh.",
+  "name": "dsh-quota",
+  "version": "0.4.0",
+  "description": "Clean, native always-visible subscription & balance quota monitor for DeepSeek Harness with automatic post-turn refresh.",
   "type": "module",
   "license": "MIT",
   "main": "lib/index.js",

@@ -1,5 +1,5 @@
 /**
- * Core QuotaManager for dsh-model-quota.
+ * Core QuotaManager for dsh-quota.
  *
  * Responsibilities:
  *   1. First-run auto-detection of available subscription providers.
@@ -78,11 +78,12 @@ export class QuotaManager {
     });
 
     this.bootstrap().catch((err) => {
-      ctx.logger?.warn?.(`dsh-model-quota: bootstrap failed: ${String(err)}`);
+      ctx.logger?.warn?.(`dsh-quota: bootstrap failed: ${String(err)}`);
     });
   }
 
   async bootstrap() {
+    await this.store.migrateLegacyIfNeeded?.();
     let cfg = this.store.getSnapshot();
     if (!cfg.initialized) {
       const detected = await detectAvailableProviders(this.ctx);
@@ -164,7 +165,7 @@ export class QuotaManager {
     if (matchedIds.length === 0) return;
 
     this.ctx.logger?.debug?.(
-      `dsh-model-quota: turn finished (${usedModel.provider}/${usedModel.model}) -> scheduling refresh for [${matchedIds.join(', ')}]`,
+      `dsh-quota: turn finished (${usedModel.provider}/${usedModel.model}) -> scheduling refresh for [${matchedIds.join(', ')}]`,
     );
 
     const now = Date.now();

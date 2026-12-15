@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# dsh-model-quota one-click installer (portable, no hardcoded machine paths)
+# dsh-quota one-click installer (portable, no hardcoded machine paths)
 #
 # Usage:
 #   bash scripts/install.sh [--profile <name>] [--dry-run] [-h|--help]
@@ -13,7 +13,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-PKG_NAME="dsh-model-quota"
+PKG_NAME="dsh-quota"
+LEGACY_PKG_NAME="dsh-model-quota"
 
 DSH_HOME="${DSH_HOME:-${HOME:-${USERPROFILE:-}}/.dsh}"
 PROFILE_NAME=""
@@ -21,7 +22,7 @@ DRY_RUN=false
 
 usage() {
   cat <<'EOF'
-dsh-model-quota 一键安装脚本
+dsh-quota 一键安装脚本
 
 用法:
   bash scripts/install.sh [--profile <name>] [--dry-run]
@@ -128,7 +129,8 @@ say "Profile : $PROFILE_NAME ($PROFILE_DIR)"
 if [ "$DRY_RUN" = true ]; then
   say "[dry-run] 1. $NODE_BIN \"$REPO_DIR/scripts/build.mjs\""
   say "[dry-run] 2. 打包为 \"$LOCAL_PLUGINS_DIR/$PKG_NAME-<hash>.tgz\""
-  say "[dry-run] 3. \"$DSH_BIN\" plugin --profile \"$PROFILE_NAME\" add --offline \"file:$LOCAL_PLUGINS_REL/$PKG_NAME-<hash>.tgz\""
+  say "[dry-run] 3. 若存在旧包 $LEGACY_PKG_NAME 则自动卸载清理"
+  say "[dry-run] 4. \"$DSH_BIN\" plugin --profile \"$PROFILE_NAME\" add --offline \"file:$LOCAL_PLUGINS_REL/$PKG_NAME-<hash>.tgz\""
   exit 0
 fi
 
@@ -167,6 +169,14 @@ process.stdout.write(h.digest("hex").slice(0, 8));
 TARBALL_REL="$LOCAL_PLUGINS_REL/$PKG_NAME-$CONTENT_HASH.tgz"
 TARBALL_PATH="$PROFILE_DIR/$TARBALL_REL"
 
+# Clean up legacy dsh-model-quota package if previously installed in this profile
+if [ -n "$(find "$LOCAL_PLUGINS_DIR" -maxdepth 1 -name "${LEGACY_PKG_NAME}*.tgz" 2>/dev/null)" ] \
+   || grep -qs "\"$LEGACY_PKG_NAME\"" "$PROFILE_DIR/package.json" 2>/dev/null; then
+  say "检测到旧版插件 ${LEGACY_PKG_NAME}，正在自动迁移卸载（保留配置与凭据）..."
+  "$DSH_BIN" plugin --profile "$PROFILE_NAME" remove "$LEGACY_PKG_NAME" 2>/dev/null || true
+  rm -f "$LOCAL_PLUGINS_DIR/$LEGACY_PKG_NAME.tgz" "$LOCAL_PLUGINS_DIR/$LEGACY_PKG_NAME"-*.tgz
+fi
+
 rm -f "$LOCAL_PLUGINS_DIR/$PKG_NAME.tgz" "$LOCAL_PLUGINS_DIR/$PKG_NAME"-*.tgz
 mv -f "$STAGED_TGZ" "$TARBALL_PATH"
 
@@ -180,7 +190,7 @@ fi
 say "安装完成！"
 say "请重启 DeepSeek Harness 使插件生效。"
 say "生效后："
-say "  • 默认在右下角展示可收拢/展开的「模型余量」总览卡片（带各时间窗口彩色圆环进度）"
-say "  • 支持随时一键切换：右下角卡片 / 左侧栏底部 / 底部状态栏（滚轮横向滚动）"
-say "  • 每次会话完成后自动刷新该会话所用模型的余量"
-say "  • 可在独立设置页「设置 → 模型余量」精细勾选渠道、Magpie 子项及单个时间窗口"
+say "  • 默认在右下角浮窗展示「模型额度」总览（带各时间窗口三色圆环进度）"
+say "  • 支持随时切换：右下角浮窗 / 左侧栏 / 底部状态栏"
+say "  • 每次会话完成后自动刷新本次所用模型的额度"
+say "  • 可在「设置 → 模型额度」精细勾选展示项、时间窗口及管理数据源"

@@ -1,11 +1,12 @@
 /**
- * Atomic JSON config persistence for dsh-model-quota.
+ * Atomic JSON config persistence for dsh-quota.
+ * Automatically migrates/falls back to legacy `model-quota.json` when `quota.json` does not exist yet.
  * Never stores raw API keys or tokens — credentials live in DSH's `ctx.credentials` store.
  */
 
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { PROVIDER_BY_ID } from '../shared/format.js';
@@ -25,6 +26,18 @@ export function resolveDshHome(ctx) {
 }
 
 export function resolveStoragePath(ctx) {
+  try {
+    const homeFn = ctx?.get?.('dshHomePath');
+    if (typeof homeFn === 'function') {
+      return homeFn('storages', 'quota.json');
+    }
+  } catch {
+    // Fall back below.
+  }
+  return join(resolveDshHome(ctx), 'storages', 'quota.json');
+}
+
+export function resolveLegacyStoragePath(ctx) {
   try {
     const homeFn = ctx?.get?.('dshHomePath');
     if (typeof homeFn === 'function') {
@@ -115,26 +128,52 @@ export function normalizeConfig(raw) {
 }
 
 export class QuotaConfigStore {
-  /** @param {string} filePath */
-  constructor(filePath) {
+  /**
+   * @param {string} filePath
+   * @param {{ legacyFilePath?: string | null }} [options]
+   */
+  constructor(filePath, options = {}) {
     this.filePath = filePath;
+    if (options.legacyFilePath !== undefined) {
+      this.legacyFilePath = options.legacyFilePath;
+    } else {
+      this.legacyFilePath =
+        basename(filePath) === 'quota.json' ? join(dirname(filePath), 'model-quota.json') : null;
+    }
+    this.loadedFromLegacy = false;
     this.state = createDefaultConfig();
     this.writeChain = Promise.resolve();
     this.loadSync();
   }
 
   loadSync() {
-    if (!existsSync(this.filePath)) {
+    this.loadedFromLegacy = false;
+    let sourcePath = null;
+    if (existsSync(this.filePath)) {
+      sourcePath = this.filePath;
+    } else if (this.legacyFilePath && existsSync(this.legacyFilePath)) {
+      sourcePath = this.legacyFilePath;
+      this.loadedFromLegacy = true;
+    }
+    if (!sourcePath) {
       this.state = createDefaultConfig();
       return this.state;
     }
     try {
-      const raw = readFileSync(this.filePath, 'utf8');
+      const raw = readFileSync(sourcePath, 'utf8');
       this.state = normalizeConfig(JSON.parse(raw));
     } catch {
+      this.loadedFromLegacy = false;
       this.state = createDefaultConfig();
     }
     return this.state;
+  }
+
+  async migrateLegacyIfNeeded() {
+    if (!this.loadedFromLegacy || existsSync(this.filePath)) return false;
+    await this.update(() => {});
+    this.loadedFromLegacy = false;
+    return true;
   }
 
   getSnapshot() {
@@ -148,6 +187,7 @@ export class QuotaConfigStore {
       const next = normalizeConfig(res === undefined ? draft : res);
       await this.persistAtomic(next);
       this.state = next;
+      this.loadedFromLegacy = false;
       return this.getSnapshot();
     });
     this.writeChain = op.catch(() => {});

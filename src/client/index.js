@@ -1,11 +1,11 @@
 /**
- * Browser client entrypoint for `dsh-model-quota` ("模型余量").
+ * Browser client entrypoint for `dsh-quota` ("模型额度").
  *
  * Mounts:
- *   1. `shell.overlay`         — Bottom-right collapsible overview card (`placement === 'corner'`)
+ *   1. `shell.overlay`         — Bottom-right collapsible floating card (`placement === 'corner'`)
  *   2. `sidebar.footer.action` — Left sidebar footer collapsible card (`placement === 'sidebar'`)
- *   3. `shell.bottom`          — Scrollable circular-ring bottom bar (`placement === 'bottom'`)
- *   4. `settings.section` + `settings.section.icon` — Dedicated "模型余量" Settings page
+ *   3. `shell.bottom`          — Scrollable circular-ring bottom status bar (`placement === 'bottom'`)
+ *   4. `settings.section` + `settings.section.icon` — Dedicated "模型额度" Settings page
  */
 
 import { createQuotaClientStore } from './api.js';
@@ -20,7 +20,7 @@ import { createSettingsPanelComponent } from './settings-panel.js';
 
 export function createClientPlugin(React, ReactDOM) {
   return {
-    name: 'dsh-model-quota',
+    name: 'dsh-quota',
     apply(ctx) {
       const disposeStyles = ensureStyles();
       ctx.effect?.(() => disposeStyles);
@@ -34,12 +34,12 @@ export function createClientPlugin(React, ReactDOM) {
       ctx.inject(['slots'], (scope) => {
         store.setSlots(scope.slots);
 
-        // 1. Bottom-right collapsible card (active when placement === 'corner')
+        // 1. Bottom-right collapsible floating card (active when placement === 'corner')
         scope.slots.inject('shell.overlay', () =>
           scope.slots.register(
             {
               name: 'shell.overlay',
-              id: 'dsh-model-quota.corner',
+              id: 'dsh-quota.corner',
             },
             CornerWidget,
           ),
@@ -50,7 +50,7 @@ export function createClientPlugin(React, ReactDOM) {
           scope.slots.register(
             {
               name: 'sidebar.footer.action',
-              id: 'dsh-model-quota.sidebar',
+              id: 'dsh-quota.sidebar',
             },
             SidebarWidget,
           ),
@@ -61,20 +61,20 @@ export function createClientPlugin(React, ReactDOM) {
           scope.slots.register(
             {
               name: 'shell.bottom',
-              id: 'dsh-model-quota.bar',
+              id: 'dsh-quota.bar',
             },
             BottomBar,
           ),
         );
 
-        // 4. Dedicated Settings section ("设置 → 模型余量")
+        // 4. Dedicated Settings section ("设置 → 模型额度")
         scope.slots.inject('settings.section.icon', () =>
           scope.slots.register(
             {
               name: 'settings.section.icon',
-              id: 'model-quota',
+              id: 'quota',
             },
-            function ModelQuotaNavIcon({ size = 16 }) {
+            function QuotaNavIconSlot({ size = 16 }) {
               return QuotaNavIcon(React, size);
             },
           ),
@@ -84,9 +84,9 @@ export function createClientPlugin(React, ReactDOM) {
           scope.slots.register(
             {
               name: 'settings.section',
-              id: 'model-quota',
+              id: 'quota',
               order: 13,
-              label: () => '模型余量',
+              label: () => '模型额度',
             },
             SettingsPage,
           ),

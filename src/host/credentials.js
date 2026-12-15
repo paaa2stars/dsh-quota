@@ -1,13 +1,14 @@
 /**
- * Safe credential resolver for dsh-model-quota.
+ * Safe credential resolver for dsh-quota.
  *
  * Resolution order per provider:
- *   1. Plugin-specific DSH credential ref (`DSH_MODEL_QUOTA_*`) via `ctx.credentials`
- *   2. Standard DSH credential refs (e.g. `ZAI_CODING_CN_API_KEY`, `MAGPIE_GATEWAY_KEY`) via `ctx.credentials`
- *   3. `process.env` fallbacks
- *   4. Well-known local CLI auth files (e.g. `~/.claude/.credentials.json`, `~/.claude/settings.json`, `~/.codex/auth.json`)
+ *   1. Plugin-specific DSH credential ref (`DSH_QUOTA_*`) via `ctx.credentials`
+ *   2. Legacy plugin credential ref (`DSH_MODEL_QUOTA_*`) for seamless upgrades
+ *   3. Standard DSH credential refs (e.g. `ZAI_CODING_CN_API_KEY`, `MAGPIE_GATEWAY_KEY`) via `ctx.credentials`
+ *   4. `process.env` fallbacks
+ *   5. Well-known local CLI auth files (e.g. `~/.claude/.credentials.json`, `~/.claude/settings.json`, `~/.codex/auth.json`)
  *
- * Raw secrets are NEVER returned to the browser or written into `model-quota.json`.
+ * Raw secrets are NEVER returned to the browser or written into `quota.json`.
  */
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -63,6 +64,7 @@ export async function resolveProviderCredential(ctx, providerId) {
 
   const refs = [];
   if (meta.pluginCredentialRef) refs.push(meta.pluginCredentialRef);
+  if (meta.legacyPluginCredentialRef) refs.push(meta.legacyPluginCredentialRef);
   if (Array.isArray(meta.credentialRefs)) refs.push(...meta.credentialRefs);
 
   for (const ref of refs) {
@@ -149,6 +151,13 @@ export async function saveProviderCredential(ctx, providerId, value) {
   if (!trimmed) {
     if (typeof creds.unset === 'function') {
       await creds.unset(ref);
+      if (meta?.legacyPluginCredentialRef) {
+        try {
+          await creds.unset(meta.legacyPluginCredentialRef);
+        } catch {
+          // Ignore if legacy ref does not exist.
+        }
+      }
       return { configured: false, ref };
     }
     throw new Error('DSH credentials service does not support unset');
@@ -165,18 +174,25 @@ export async function saveProviderCredential(ctx, providerId, value) {
  */
 export async function describeProviderCredential(ctx, providerId) {
   const meta = PROVIDER_BY_ID[providerId];
-  if (!meta) return { configured: false, source: 'none', mask: '' };
-  if (providerId === 'agy-link') return { configured: true, source: 'local-pool', mask: '' };
+  if (!meta) return { configured: false, source: 'none', ref: '', isPluginManaged: false, mask: '' };
+  if (providerId === 'agy-link') {
+    return { configured: true, source: 'local-pool', ref: '', isPluginManaged: false, mask: '' };
+  }
 
   const resolved = await resolveProviderCredential(ctx, providerId);
-  if (!resolved) return { configured: false, source: 'none', mask: '' };
+  if (!resolved) return { configured: false, source: 'none', ref: '', isPluginManaged: false, mask: '' };
   const val = resolved.value;
   const mask =
     val.length >= 10 ? `${val.slice(0, 4)}…${val.slice(-4)}` : val.length >= 4 ? `…${val.slice(-2)}` : '••••';
+  const isPluginManaged = Boolean(
+    resolved.ref &&
+      (resolved.ref === meta.pluginCredentialRef || resolved.ref === meta.legacyPluginCredentialRef),
+  );
   return {
     configured: true,
     source: resolved.source || 'configured',
     ref: resolved.ref || '',
+    isPluginManaged,
     mask,
   };
 }

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # =============================================================================
-# dsh-model-quota one-click uninstaller (portable, no hardcoded machine paths)
+# dsh-quota one-click uninstaller (portable, no hardcoded machine paths)
 #
 # Usage:
 #   bash scripts/uninstall.sh [--profile <name>] [--purge-config]
 # =============================================================================
 set -euo pipefail
 
-PKG_NAME="dsh-model-quota"
+PKG_NAME="dsh-quota"
+LEGACY_PKG_NAME="dsh-model-quota"
 DSH_HOME="${DSH_HOME:-${HOME:-${USERPROFILE:-}}/.dsh}"
 PROFILE_NAME=""
 PURGE_CONFIG=false
@@ -71,22 +72,25 @@ detect_dsh_cmd() {
 
 DSH_BIN="$(detect_dsh_cmd)"
 PROFILE_DIR="$DSH_HOME/profiles/$PROFILE_NAME"
-TARBALL_PATH="$PROFILE_DIR/.local-plugins/$PKG_NAME.tgz"
 
 say "从 profile '$PROFILE_NAME' 卸载 $PKG_NAME..."
-"$DSH_BIN" plugin --profile "$PROFILE_NAME" remove "$PKG_NAME" || true
+"$DSH_BIN" plugin --profile "$PROFILE_NAME" remove "$PKG_NAME" 2>/dev/null || true
+"$DSH_BIN" plugin --profile "$PROFILE_NAME" remove "$LEGACY_PKG_NAME" 2>/dev/null || true
 
 rm -f "$PROFILE_DIR/.local-plugins/$PKG_NAME.tgz" "$PROFILE_DIR/.local-plugins/$PKG_NAME"-*.tgz
+rm -f "$PROFILE_DIR/.local-plugins/$LEGACY_PKG_NAME.tgz" "$PROFILE_DIR/.local-plugins/$LEGACY_PKG_NAME"-*.tgz
 say "已清理本地打包文件"
 
 if [ "$PURGE_CONFIG" = true ]; then
-  CFG_PATH="$DSH_HOME/storages/model-quota.json"
-  if [ -f "$CFG_PATH" ]; then
-    rm -f "$CFG_PATH"
-    say "已删除配置文件: $CFG_PATH"
-  fi
+  for name in quota.json model-quota.json; do
+    CFG_PATH="$DSH_HOME/storages/$name"
+    if [ -f "$CFG_PATH" ]; then
+      rm -f "$CFG_PATH"
+      say "已删除配置文件: $CFG_PATH"
+    fi
+  done
 else
-  say "已保留配置文件 ($DSH_HOME/storages/model-quota.json)，如需一并删除请加 --purge-config"
+  say "已保留配置文件 ($DSH_HOME/storages/quota.json)，如需一并删除请加 --purge-config"
 fi
 
 say "卸载完成，请重启 DeepSeek Harness 生效。"

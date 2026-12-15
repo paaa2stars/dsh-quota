@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency builder for `dsh-model-quota`.
+ * Zero-dependency builder for `dsh-quota`.
  *
  * Outputs:
  *   - lib/index.js   (ESM host entrypoint)

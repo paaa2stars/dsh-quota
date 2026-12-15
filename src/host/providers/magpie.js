@@ -239,7 +239,7 @@ export function parseMagpieCards(payload) {
       if (usedPct !== null || text) {
         windows.push({
           id: 'credits',
-          label: 'Credits',
+          label: '积分',
           ...(usedPct !== null
             ? { usedPercent: usedPct, remainingPercent: clampPercent(100 - usedPct) }
             : {}),
@@ -322,7 +322,7 @@ export async function queryMagpie(ctx, providerConfig = {}, { signal, fetchImpl 
       sourceId: 'magpie',
       label: 'Magpie 网关',
       status: items.length > 0 ? 'ok' : 'partial',
-      message: items.length === 0 ? 'Magpie 暂无订阅额度卡片' : '',
+      message: items.length === 0 ? 'Magpie 暂无额度卡片' : '',
       fetchedAt: Date.now(),
       items,
     };

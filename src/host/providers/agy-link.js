@@ -16,8 +16,8 @@ import { fetchJson } from '../net.js';
 const FAMILY_LABELS = {
   google: { label: 'Gemini', shortLabel: 'Gemini' },
   argon: { label: 'Gemini Argon', shortLabel: 'Gemini Argon' },
-  anthropic: { label: 'Claude (AGY)', shortLabel: 'Claude (AGY)' },
-  openai: { label: 'GPT (AGY)', shortLabel: 'GPT (AGY)' },
+  anthropic: { label: 'Claude', shortLabel: 'Claude' },
+  openai: { label: 'GPT', shortLabel: 'GPT' },
 };
 
 export function agyPoolFilePath(ctx) {
@@ -86,7 +86,7 @@ export function parseAgyPoolPayload(payload) {
         shortLabel: `${info.shortLabel}${suffix}`,
         ...(plan ? { plan } : {}),
         status: acc.authRequired ? 'error' : 'ok',
-        message: acc.authRequired ? '请在 dsh-agy-link 重新登录' : '',
+        message: acc.authRequired ? 'Antigravity 登录已过期，请重新登录' : '',
         windows,
       });
     }
@@ -149,7 +149,7 @@ export async function queryAgyLink(ctx, { force = false, signal, fetchImpl = fet
       sourceId: 'agy-link',
       label: 'Antigravity',
       status: 'unconfigured',
-      message: '未检测到 dsh-agy-link 账号池',
+      message: '未检测到 Antigravity 已登录账号',
       fetchedAt: Date.now(),
       items: [],
     };

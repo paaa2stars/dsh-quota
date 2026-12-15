@@ -1,8 +1,10 @@
 /**
- * Browser HTTP + SSE store & shared display helpers for `dsh-model-quota` ("模型余量").
+ * Browser HTTP + SSE store & shared display helpers for `dsh-quota` ("模型额度").
  */
 
-const API_BASE = 'dsh-model-quota/api';
+const API_BASE = 'dsh-quota/api';
+
+const AGGREGATOR_SOURCES = new Set(['magpie', 'agy-link']);
 
 const SOURCE_BADGE_MAP = {
   'agy-link': 'Antigravity',
@@ -55,18 +57,31 @@ export function sourceBadgeOf(sourceId, fallbackLabel = '') {
   return SOURCE_BADGE_MAP[sourceId] || fallbackLabel || sourceId || '';
 }
 
-export function displayNameOfItem(item, itemAliases) {
+/**
+ * Only show source badge on multi-item aggregator sources (Magpie / Antigravity)
+ * or when the user set a custom alias that differs from the source badge.
+ */
+export function shouldShowSourceBadge(sourceId, displayName, sourceBadge, hasAlias = false) {
+  if (!sourceBadge) return false;
+  if (AGGREGATOR_SOURCES.has(sourceId)) return true;
+  if (!hasAlias) return false;
+  return String(displayName || '').trim().toLowerCase() !== String(sourceBadge).trim().toLowerCase();
+}
+
+export function displayNameOfItem(item, itemAliases, preferShort = false) {
   const alias = itemAliases && typeof itemAliases[item?.id] === 'string' ? itemAliases[item.id].trim() : '';
   if (alias) return alias;
-  return item?.groupLabel || item?.shortLabel || '';
+  return preferShort
+    ? item?.shortLabel || item?.groupLabel || ''
+    : item?.groupLabel || item?.shortLabel || '';
 }
 
 /**
- * Jump directly to DSH's native Settings modal -> "模型余量" section using
- * `sidebar.settings`'s official shellStore (`actions.openSection('model-quota')`).
+ * Jump directly to DSH's native Settings modal -> "模型额度" section using
+ * `sidebar.settings`'s official shellStore (`actions.openSection('quota')`).
  * Note: SlotCore attaches `store` directly on `entry.store` (not `entry.options.store`).
  */
-export function openModelQuotaSettings(ctx, slotsOverride = null) {
+export function openQuotaSettings(ctx, slotsOverride = null) {
   try {
     const slots = slotsOverride ?? ctx?.get?.('slots') ?? ctx?.slots;
     const entries =
@@ -78,13 +93,13 @@ export function openModelQuotaSettings(ctx, slotsOverride = null) {
       if (s && typeof s.create === 'function') {
         const instance = s.create();
         if (typeof instance?.actions?.openSection === 'function') {
-          instance.actions.openSection('model-quota');
+          instance.actions.openSection('quota');
           return true;
         }
         if (typeof instance?.actions?.open === 'function') {
           instance.actions.open();
           if (typeof instance?.actions?.select === 'function') {
-            instance.actions.select('model-quota');
+            instance.actions.select('quota');
           }
           return true;
         }
@@ -117,7 +132,7 @@ export function formatCountdownClient(iso, nowMs = Date.now()) {
 export function formatResetLabel(iso, nowMs = Date.now()) {
   const cd = formatCountdownClient(iso, nowMs);
   if (!cd) return '';
-  return cd === '即将重置' ? cd : `${cd}重置`;
+  return cd === '即将重置' ? cd : `${cd} 后重置`;
 }
 
 export function formatRelativeTime(ts, nowMs = Date.now()) {
@@ -133,12 +148,40 @@ export function shortWindowTag(win) {
   const id = String(win?.id || '').toLowerCase();
   const label = String(win?.label || '').trim();
   const lower = label.toLowerCase();
-  if (id === '5h' || /^5\s*(h|hr|hrs|hour|hours|小时)$/i.test(lower)) return '5h';
+  if (id === '5h' || /^5\s*(h|hr|hrs|hour|hours|小时)$/i.test(lower)) return '5小时';
   if (id === '7d' || /^(7\s*(d|day|days|天)|weekly|week|周|周额度)$/i.test(lower)) return '周';
   if (id === 'monthly' || /^(monthly|month|月|月额度)$/i.test(lower)) return '月';
   if (id === 'balance' || /^(余额|balance)$/i.test(lower)) return '余额';
   if (id === 'credits' || /^(credit|credits|积分)$/i.test(lower)) return '积分';
   return label || id;
+}
+
+export function displayWindowLabel(win) {
+  const id = String(win?.id || '').toLowerCase();
+  const label = String(win?.label || '').trim();
+  const lower = label.toLowerCase();
+  if (id === '5h' || /^5\s*(h|hr|hrs|hour|hours|小时)$/i.test(lower)) return '5小时';
+  if (id === '7d' || /^(7\s*(d|day|days|天)|weekly|week|周|周额度)$/i.test(lower)) return '周额度';
+  if (id === 'monthly' || /^(monthly|month|月|月额度)$/i.test(lower)) return '月额度';
+  if (id === 'balance' || /^(余额|balance)$/i.test(lower)) return '余额';
+  if (id === 'credits' || /^(credit|credits|积分)$/i.test(lower)) return '积分';
+  return label || id;
+}
+
+export function describeCredentialBadge(cred) {
+  if (!cred || !cred.configured) return '未配置';
+  if (cred.source === 'local-pool') return '已自动识别';
+  const suffix = cred.mask ? ` (${cred.mask})` : '';
+  if (cred.isPluginManaged) return `已单独配置${suffix}`;
+  if (
+    cred.source === 'claude-cli' ||
+    cred.source === 'codex-cli' ||
+    cred.source === 'claude-settings' ||
+    cred.source === 'env'
+  ) {
+    return `已本地识别${suffix}`;
+  }
+  return `已复用 DSH 凭据${suffix}`;
 }
 
 export function parseRatioPercent(text) {
@@ -162,14 +205,20 @@ export function resolveUsedPercent(win) {
   return parseRatioPercent(win.text);
 }
 
+/**
+ * Intuitive 3-tier traffic-light health level:
+ *   - 'danger': remaining <= 15% (red)
+ *   - 'warn'  : remaining <= 30% (amber)
+ *   - 'ok'    : remaining > 30%  (emerald)
+ *   - 'neutral': non-percentage text window
+ */
 export function healthLevelOfWindow(win) {
   const used = resolveUsedPercent(win);
   if (used === null) return 'neutral';
   const rem = 100 - used;
   if (rem <= 15) return 'danger';
   if (rem <= 30) return 'warn';
-  if (rem <= 50) return 'mid';
-  return 'high';
+  return 'ok';
 }
 
 export function ringColorOfLevel(level) {
@@ -178,9 +227,7 @@ export function ringColorOfLevel(level) {
       return '#ef4444';
     case 'warn':
       return '#f59e0b';
-    case 'mid':
-      return '#3b82f6';
-    case 'high':
+    case 'ok':
       return '#10b981';
     default:
       return '#64748b';
@@ -197,6 +244,24 @@ export function displayPct(win, displayMode) {
         ? win.remainingPercent
         : 100 - used;
   return Math.round(Math.max(0, Math.min(100, val)));
+}
+
+/**
+ * Pick the most urgent (lowest remaining percent) numeric window for an item.
+ */
+export function mostUrgentWindowOf(windows) {
+  let bestWin = null;
+  let bestRemaining = Infinity;
+  for (const w of windows || []) {
+    const used = resolveUsedPercent(w);
+    if (used === null) continue;
+    const rem = 100 - used;
+    if (rem < bestRemaining) {
+      bestRemaining = rem;
+      bestWin = w;
+    }
+  }
+  return bestWin ? { win: bestWin, remaining: bestRemaining } : null;
 }
 
 /**
@@ -227,23 +292,29 @@ export function selectVisibleEntries(snap) {
           (w) => !hiddenWindows.has(windowKeyOf(item.id, w.id)),
         );
         if (visibleWindows.length === 0 && (item.windows || []).length > 0) continue;
+        const hasAlias = Boolean(typeof aliases[item.id] === 'string' && aliases[item.id].trim());
+        const displayName = displayNameOfItem(item, aliases, false);
+        const displayShortName = displayNameOfItem(item, aliases, true);
         items.push({
           kind: 'item',
           sourceId: src.sourceId,
           sourceLabel: src.label || src.sourceId,
           sourceBadge,
-          displayName: displayNameOfItem(item, aliases, false),
-          displayShortName: displayNameOfItem(item, aliases, true),
+          showBadge: shouldShowSourceBadge(src.sourceId, displayName, sourceBadge, hasAlias),
+          displayName,
+          displayShortName,
           item: { ...item, windows: visibleWindows },
           isRefreshing,
         });
       }
     } else if (src.status === 'error' || src.status === 'loading') {
+      const label = src.label || src.sourceId;
       statusEntries.push({
         kind: 'status',
         sourceId: src.sourceId,
-        label: src.label || src.sourceId,
+        label,
         sourceBadge,
+        showBadge: shouldShowSourceBadge(src.sourceId, label, sourceBadge, false),
         status: src.status,
         message: src.message || '',
         isRefreshing,
@@ -600,7 +671,7 @@ export function createQuotaClientStore(ctx) {
     setSlots(slots) {
       slotsRef = slots || null;
     },
-    openSettings: () => openModelQuotaSettings(ctx, slotsRef),
+    openSettings: () => openQuotaSettings(ctx, slotsRef),
     dispose,
   };
 }

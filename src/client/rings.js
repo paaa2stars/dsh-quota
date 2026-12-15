@@ -1,9 +1,10 @@
 /**
- * Crisp SVG circular progress ring gauges (with centered integer) & shared UI icons for "模型余量".
+ * Crisp SVG circular progress ring gauges (with centered integer) & unified SVG icons for "模型额度".
  */
 
 import {
   displayPct,
+  displayWindowLabel,
   formatResetLabel,
   healthLevelOfWindow,
   ringColorOfLevel,
@@ -22,7 +23,7 @@ export function RefreshIcon(React, spinning, size = 13) {
       strokeWidth: 1.5,
       strokeLinecap: 'round',
       strokeLinejoin: 'round',
-      className: spinning ? 'dsh-mq-spin' : undefined,
+      className: spinning ? 'dsh-q-spin' : undefined,
       'aria-hidden': 'true',
     },
     React.createElement('path', { d: 'M13.5 8a5.5 5.5 0 1 1-1.4-3.65' }),
@@ -41,13 +42,104 @@ export function ChevronIcon(React, direction = 'down', size = 13) {
       viewBox: '0 0 16 16',
       fill: 'none',
       stroke: 'currentColor',
-      strokeWidth: 1.6,
+      strokeWidth: 1.5,
       strokeLinecap: 'round',
       strokeLinejoin: 'round',
       style: rot ? { transform: `rotate(${rot}deg)` } : undefined,
       'aria-hidden': 'true',
     },
     React.createElement('path', { d: 'M4 6l4 4 4-4' }),
+  );
+}
+
+export function CloseIcon(React, size = 12) {
+  return React.createElement(
+    'svg',
+    {
+      width: size,
+      height: size,
+      viewBox: '0 0 16 16',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 1.5,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      'aria-hidden': 'true',
+    },
+    React.createElement('path', { d: 'M4 4l8 8' }),
+    React.createElement('path', { d: 'M12 4l-8 8' }),
+  );
+}
+
+export function ArrowUpIcon(React, size = 12) {
+  return React.createElement(
+    'svg',
+    {
+      width: size,
+      height: size,
+      viewBox: '0 0 16 16',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 1.5,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      'aria-hidden': 'true',
+    },
+    React.createElement('path', { d: 'M8 12.5v-9' }),
+    React.createElement('path', { d: 'M4.5 7 8 3.5 11.5 7' }),
+  );
+}
+
+export function ArrowDownIcon(React, size = 12) {
+  return React.createElement(
+    'svg',
+    {
+      width: size,
+      height: size,
+      viewBox: '0 0 16 16',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 1.5,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      'aria-hidden': 'true',
+    },
+    React.createElement('path', { d: 'M8 3.5v9' }),
+    React.createElement('path', { d: 'M4.5 9 8 12.5 11.5 9' }),
+  );
+}
+
+export function EditIcon(React, size = 12) {
+  return React.createElement(
+    'svg',
+    {
+      width: size,
+      height: size,
+      viewBox: '0 0 16 16',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 1.5,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      'aria-hidden': 'true',
+    },
+    React.createElement('path', { d: 'M11.3 2.5a1.5 1.5 0 0 1 2.2 2.2L5.6 12.6 2.5 13.5l.9-3.1 7.9-7.9Z' }),
+  );
+}
+
+export function MoreIcon(React, size = 13) {
+  return React.createElement(
+    'svg',
+    {
+      width: size,
+      height: size,
+      viewBox: '0 0 16 16',
+      fill: 'currentColor',
+      'aria-hidden': 'true',
+    },
+    React.createElement('circle', { cx: 3.5, cy: 8, r: 1.25 }),
+    React.createElement('circle', { cx: 8, cy: 8, r: 1.25 }),
+    React.createElement('circle', { cx: 12.5, cy: 8, r: 1.25 }),
   );
 }
 
@@ -105,14 +197,14 @@ export function RingGauge(React, { percent, level, size = 28, strokeWidth = 2.6,
   const fontSize =
     size <= 22
       ? isThreeDigits
-        ? 6.6
-        : 8.2
+        ? 7.4
+        : 8.8
       : size <= 26
         ? isThreeDigits
-          ? 7.6
+          ? 7.8
           : 9.4
         : isThreeDigits
-          ? 8.4
+          ? 8.6
           : 10.2;
 
   return React.createElement(
@@ -121,7 +213,7 @@ export function RingGauge(React, { percent, level, size = 28, strokeWidth = 2.6,
       width: size,
       height: size,
       viewBox: `0 0 ${size} ${size}`,
-      className: 'dsh-mq-ring',
+      className: 'dsh-q-ring',
       'aria-hidden': title ? undefined : 'true',
     },
     title ? React.createElement('title', null, title) : null,
@@ -158,7 +250,7 @@ export function RingGauge(React, { percent, level, size = 28, strokeWidth = 2.6,
             fill: color,
             fontSize,
             fontWeight: 700,
-            style: { fontVariantNumeric: 'tabular-nums', letterSpacing: isThreeDigits ? '-0.4px' : undefined },
+            style: { fontVariantNumeric: 'tabular-nums', letterSpacing: isThreeDigits ? '-0.5px' : undefined },
           },
           String(pct),
         )
@@ -177,14 +269,15 @@ export function renderWindowChips(
   const h = React.createElement;
   return h(
     'div',
-    { className: compact ? 'dsh-mq-ring-grid dsh-mq-ring-grid-compact' : 'dsh-mq-ring-grid' },
+    { className: compact ? 'dsh-q-ring-grid dsh-q-ring-grid-compact' : 'dsh-q-ring-grid' },
     (windows || []).map((win) => {
       const pct = displayPct(win, displayMode);
       const level = healthLevelOfWindow(win);
       const tag = shortWindowTag(win);
+      const fullLabel = displayWindowLabel(win);
       const resetLabel = formatResetLabel(win.resetsAt, nowMs);
       const tooltip = [
-        win.label || tag,
+        fullLabel || tag,
         pct !== null ? `${pct}%` : '',
         win.text || '',
         resetLabel,
@@ -196,7 +289,7 @@ export function renderWindowChips(
       const checkboxNode = selectable
         ? h('input', {
             type: 'checkbox',
-            className: 'dsh-mq-win-check',
+            className: 'dsh-q-win-check',
             checked: isChecked,
             disabled: Boolean(selectable.disabled),
             onChange: (e) => selectable.onToggle(win, e.target.checked),
@@ -204,10 +297,10 @@ export function renderWindowChips(
         : null;
 
       const Tag = selectable ? 'label' : 'div';
-      const baseClass = pct === null ? 'dsh-mq-win-chip dsh-mq-win-chip-text' : 'dsh-mq-win-chip';
+      const baseClass = pct === null ? 'dsh-q-win-chip dsh-q-win-chip-text' : 'dsh-q-win-chip';
       const chipProps = {
         key: win.id,
-        className: selectable ? `${baseClass} dsh-mq-win-chip-selectable` : baseClass,
+        className: selectable ? `${baseClass} dsh-q-win-chip-selectable` : baseClass,
         title: tooltip,
         ...(selectable ? { 'data-checked': isChecked ? 'true' : 'false' } : {}),
       };
@@ -219,19 +312,19 @@ export function renderWindowChips(
           checkboxNode,
           h(
             'div',
-            { className: 'dsh-mq-win-info' },
+            { className: 'dsh-q-win-info' },
             h(
               'div',
-              { className: 'dsh-mq-win-line1' },
-              h('span', { className: 'dsh-mq-win-tag' }, win.label || tag),
-              h('span', { className: 'dsh-mq-win-val' }, win.text || '—'),
+              { className: 'dsh-q-win-line1' },
+              h('span', { className: 'dsh-q-win-tag' }, fullLabel || tag),
+              h('span', { className: 'dsh-q-win-val' }, win.text || '—'),
             ),
-            resetLabel ? h('div', { className: 'dsh-mq-win-line2' }, resetLabel) : null,
+            resetLabel ? h('div', { className: 'dsh-q-win-line2' }, resetLabel) : null,
           ),
         );
       }
 
-      // Always prioritize reset countdown over auxiliary display text (fixes zcode hiding countdown).
+      // Always prioritize reset countdown over auxiliary display text.
       const subText = resetLabel || win.text || '';
 
       return h(
@@ -247,9 +340,9 @@ export function renderWindowChips(
         }),
         h(
           'div',
-          { className: 'dsh-mq-win-info' },
-          h('div', { className: 'dsh-mq-win-tag-strong' }, tag),
-          subText ? h('div', { className: 'dsh-mq-win-line2' }, subText) : null,
+          { className: 'dsh-q-win-info' },
+          h('div', { className: 'dsh-q-win-tag-strong' }, tag),
+          subText ? h('div', { className: 'dsh-q-win-line2' }, subText) : null,
         ),
       );
     }),
@@ -257,35 +350,37 @@ export function renderWindowChips(
 }
 
 /**
- * Render one model/channel card:
- *   - Header shows model name (or user alias) + source badge on its right + refresh icon.
+ * Render one quota item card:
+ *   - Header shows item name (or user alias) + conditional source badge + hover-revealed refresh icon.
  *   - Body shows individual colored circular rings (with integer inside) + reset countdown per window.
  */
 export function renderQuotaItemCard(React, { entry, displayMode, nowMs, compact, onRefreshSource }) {
   const h = React.createElement;
-  const { item, sourceId, sourceBadge, displayName, isRefreshing } = entry;
+  const { item, sourceId, sourceBadge, sourceLabel, showBadge, displayName, isRefreshing } = entry;
   const titleText = displayName || item.groupLabel || item.shortLabel;
+  const hasError = item.status === 'error' || Boolean(item.message);
+  const refreshTitle = `刷新来源：${sourceBadge || sourceLabel || sourceId}`;
 
   return h(
     'div',
-    { key: item.id, className: compact ? 'dsh-mq-item dsh-mq-item-compact' : 'dsh-mq-item' },
+    { key: item.id, className: compact ? 'dsh-q-item dsh-q-item-compact' : 'dsh-q-item' },
     h(
       'div',
-      { className: 'dsh-mq-item-head' },
+      { className: 'dsh-q-item-head' },
       h(
         'div',
-        { className: 'dsh-mq-item-title' },
-        h('span', { className: 'dsh-mq-item-name', title: titleText }, titleText),
-        sourceBadge ? h('span', { className: 'dsh-mq-pill' }, sourceBadge) : null,
-        isRefreshing ? h('span', { className: 'dsh-mq-dot-live' }) : null,
+        { className: 'dsh-q-item-title' },
+        h('span', { className: 'dsh-q-item-name', title: titleText }, titleText),
+        showBadge && sourceBadge ? h('span', { className: 'dsh-q-pill' }, sourceBadge) : null,
       ),
       onRefreshSource
         ? h(
             'button',
             {
               type: 'button',
-              className: 'dsh-mq-icon-btn',
-              title: '刷新',
+              className: 'dsh-q-icon-btn dsh-q-card-refresh',
+              'data-visible': isRefreshing || hasError ? 'true' : 'false',
+              title: refreshTitle,
               disabled: isRefreshing,
               onClick: (e) => {
                 e.stopPropagation();
@@ -296,7 +391,7 @@ export function renderQuotaItemCard(React, { entry, displayMode, nowMs, compact,
           )
         : null,
     ),
-    item.message ? h('div', { className: 'dsh-mq-error-text' }, item.message) : null,
+    item.message ? h('div', { className: 'dsh-q-error-text' }, item.message) : null,
     renderWindowChips(React, { windows: item.windows || [], displayMode, nowMs, compact }),
   );
 }
