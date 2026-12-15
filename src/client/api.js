@@ -149,8 +149,8 @@ export function shortWindowTag(win) {
   const label = String(win?.label || '').trim();
   const lower = label.toLowerCase();
   if (id === '5h' || /^5\s*(h|hr|hrs|hour|hours|小时(?:额度)?)$/i.test(lower)) return '5小时';
-  if (id === '7d' || /^(7\s*(d|day|days|天(?:额度)?)|weekly|week|周(?:额度)?)$/i.test(lower)) return '周';
-  if (id === 'monthly' || /^(monthly|month|月(?:度|额度)?)$/i.test(lower)) return '月';
+  if (id === '7d' || /^(7\s*(d|day|days|天(?:额度)?)|weekly|week|周(?:额度)?)$/i.test(lower)) return '周额度';
+  if (id === 'monthly' || /^(monthly|month|月(?:度|额度)?)$/i.test(lower)) return '月额度';
   if (id === 'balance' || /^(余额|balance)$/i.test(lower)) return '余额';
   if (id === 'credits' || /^(credit|credits|积分)$/i.test(lower)) return '积分';
   return label || id;

@@ -564,8 +564,10 @@ test('client helpers: displayShortName, badge deduplication, urgent window selec
   assert.equal(shortWindowTag({ id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' }), 'Gemini 4 Carbon');
   assert.equal(shortWindowTag({ id: '5h', label: '5 hours' }), '5小时');
   assert.equal(shortWindowTag({ id: '5h', label: '5小时额度' }), '5小时');
-  assert.equal(shortWindowTag({ id: '7d', label: '7 days' }), '周');
-  assert.equal(shortWindowTag({ id: 'monthly', label: '月额度' }), '月');
+  assert.equal(shortWindowTag({ id: '7d', label: '7 days' }), '周额度');
+  assert.equal(shortWindowTag({ id: '7d', label: '周' }), '周额度');
+  assert.equal(shortWindowTag({ id: 'monthly', label: '月' }), '月额度');
+  assert.equal(shortWindowTag({ id: 'monthly', label: '月额度' }), '月额度');
   assert.equal(displayWindowLabel({ id: '5h', label: '5 hours' }), '5小时额度');
   assert.equal(displayWindowLabel({ id: '5-hours', label: '5小时' }), '5小时额度');
   assert.equal(displayWindowLabel({ id: '7d', label: '7 days' }), '周额度');

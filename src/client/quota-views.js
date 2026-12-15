@@ -510,7 +510,7 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
 
 /**
  * 3. Horizontally Scrollable Bottom Status Bar (`placement === 'bottom'`).
- * - 24px crisp rings with pure integer inside + two-line window tag & reset countdown
+ * - 22px crisp rings with pure integer inside + single-line styled window tag & reset countdown
  * - Clicking a chip opens ONLY that item's detail card directly above it (clamped within viewport)
  * - `⋯` icon opens quick options (显示位置 / 显示方式); Gear icon opens "设置 → 模型额度" directly
  */
@@ -771,8 +771,8 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                             RingGauge(React, {
                               percent: pct,
                               level,
-                              size: 24,
-                              strokeWidth: 2.2,
+                              size: 22,
+                              strokeWidth: 2.0,
                               showNumber: true,
                             }),
                             h(

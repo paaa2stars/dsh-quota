@@ -396,12 +396,12 @@ const CSS_TEXT = `
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  height: 36px;
+  height: 32px;
   padding: 0 10px;
   border-top: 1px solid var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.16));
   background: var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-1, transparent));
   color: var(--dsw-alias-label-secondary, #888);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1;
   user-select: none;
   font-variant-numeric: tabular-nums;
@@ -421,7 +421,7 @@ const CSS_TEXT = `
   align-items: center;
   justify-content: center;
   width: 20px;
-  height: 26px;
+  height: 24px;
   padding: 0;
   border: none;
   border-radius: var(--dsw-radius-sm, 5px);
@@ -454,8 +454,8 @@ const CSS_TEXT = `
 .dsh-q-chip {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 29px;
+  gap: 7px;
+  height: 26px;
   padding: 0 8px;
   border: none;
   border-radius: var(--dsw-radius-sm, 6px);
@@ -474,7 +474,7 @@ const CSS_TEXT = `
 }
 
 .dsh-q-chip-name {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--dsw-alias-label-primary, inherit);
 }
@@ -486,26 +486,23 @@ const CSS_TEXT = `
 }
 
 .dsh-q-chip-win-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 1.5px;
-  text-align: left;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
   min-width: 0;
 }
 
 .dsh-q-chip-win-tag {
   font-size: 11px;
   font-weight: 500;
-  line-height: 1.15;
+  line-height: 1;
   color: var(--dsw-alias-label-primary, inherit);
 }
 
 .dsh-q-chip-win-reset {
   font-size: 10px;
   font-weight: 400;
-  line-height: 1.1;
+  line-height: 1;
   color: var(--dsw-alias-label-tertiary, #888);
 }
 
@@ -517,13 +514,13 @@ const CSS_TEXT = `
 .dsh-q-chip-val {
   font-weight: 600;
   font-size: 11.5px;
-  line-height: 1.15;
+  line-height: 1;
   color: var(--dsw-alias-label-primary, inherit);
 }
 
 .dsh-q-sep {
   width: 1px;
-  height: 14px;
+  height: 12px;
   background: var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.22));
   flex-shrink: 0;
 }
@@ -566,7 +563,7 @@ const CSS_TEXT = `
 
 .dsh-q-single-popover {
   position: fixed;
-  bottom: 42px;
+  bottom: 38px;
   z-index: 9500;
   width: max-content;
   min-width: 220px;
@@ -583,7 +580,7 @@ const CSS_TEXT = `
 
 .dsh-q-bar-menu {
   position: fixed;
-  bottom: 42px;
+  bottom: 38px;
   right: 10px;
   z-index: 9520;
   width: 228px;
