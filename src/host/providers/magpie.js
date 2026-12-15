@@ -84,8 +84,20 @@ export function isMagpieConfigured(ctx, providerConfig = {}) {
   return discoverMagpieConfig(ctx, providerConfig) !== null;
 }
 
+function slugify(raw, fallback = 'item') {
+  const s = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return s || fallback;
+}
+
 /**
- * Normalize Magpie `/magpie/quotas/cards` payload into unified quota items.
+ * Normalize Magpie `/magpie/quotas/cards` payload into unified quota items
+ * with deterministic stable item IDs and window IDs so per-account and
+ * per-window filtering/ordering stay stable across refreshes.
  */
 export function parseMagpieCards(payload) {
   const cards = Array.isArray(payload?.data)
@@ -96,14 +108,18 @@ export function parseMagpieCards(payload) {
   if (!cards) return [];
 
   const items = [];
+  const seenIds = new Map();
+
   for (let idx = 0; idx < cards.length; idx += 1) {
     const card = cards[idx];
     if (!card || typeof card !== 'object') continue;
     const provider = String(card.provider || 'unknown').trim();
+    const accountRaw = String(card.user || card.account || card.label || card.name || '').trim();
     const labelName = String(card.label || card.name || card.user || card.account || provider).trim();
     const plan = typeof card.plan === 'string' ? card.plan.trim() : '';
 
     const windows = [];
+    const seenWinIds = new Set();
     const rawWindows = Array.isArray(card.windows) ? card.windows : [];
     for (let wi = 0; wi < rawWindows.length; wi += 1) {
       const w = rawWindows[wi];
@@ -143,8 +159,12 @@ export function parseMagpieCards(payload) {
       }
 
       if (usedPct === null && !text) continue;
+      let winId = slugify(w.name || w.label, `w${wi}`);
+      if (seenWinIds.has(winId)) winId = `${winId}-${wi}`;
+      seenWinIds.add(winId);
+
       windows.push({
-        id: `w${wi}`,
+        id: winId,
         label: wLabel,
         ...(usedPct !== null
           ? { usedPercent: usedPct, remainingPercent: clampPercent(100 - usedPct) }
@@ -199,8 +219,13 @@ export function parseMagpieCards(payload) {
       ? `${prettyProvider} · ${labelName}`
       : prettyProvider;
 
+    const baseId = `magpie:${slugify(provider, 'unknown')}:${slugify(accountRaw || labelName, 'default')}`;
+    const dupCount = seenIds.get(baseId) || 0;
+    seenIds.set(baseId, dupCount + 1);
+    const stableId = dupCount === 0 ? baseId : `${baseId}-${dupCount + 1}`;
+
     items.push({
-      id: `magpie:${provider}:${idx}`,
+      id: stableId,
       provider: provider.toLowerCase(),
       groupLabel: `Magpie · ${shortLabel}`,
       shortLabel,

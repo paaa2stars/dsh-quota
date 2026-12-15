@@ -1,17 +1,17 @@
-# dsh-model-quota
+# dsh-model-quota（模型余量）
 
-面向 **DeepSeek Harness (DSH >= 0.3.0-rc.1)** 的轻量、原生模型订阅额度状态栏插件。聚焦于“随时查看所有模型订阅额度”，无账单记账/价格表/浮窗冗余。
+面向 **DeepSeek Harness (DSH >= 0.3.0-rc.1)** 的轻量原生「模型余量」插件，集中展示所有模型订阅配额、积分与按量余额。
 
 ## 核心特性
 
-- **常驻不遮挡的原生底部状态栏**：直接挂载到 DSH 官方 `shell.bottom` 布局槽位（28px 极简状态栏），不遮挡聊天内容、输入框或左右侧栏。
-- **点击展开原生详情浮层**：查看全部订阅渠道的 5h / 7d / 月额度进度条、精确重置倒计时，支持一键切换「剩余 % / 已用 %」与单渠道/全量刷新。
-- **会话完成后自动精准刷新**：监听 DSH `agent/status`（`running -> idle`），自动识别本轮会话实际使用的模型，仅刷新对应渠道的订阅额度，并通过 SSE 实时推送到底部状态栏。
-- **开箱自动识别多渠道**：
-  - `Antigravity`（直读 `dsh-agy-link` 本地账号池并支持触发刷新）
-  - `Magpie 网关`（自动探测 DSH `llm-pi-ai` 中的 Magpie 地址与凭据，读取 `/magpie/quotas/cards`）
-  - 智谱 `GLM / Z.ai`、`Kimi Code / Moonshot`、`Claude Pro / Max`、`Codex / ChatGPT`、`MiniMax`、`DeepSeek 余额`、`OpenRouter`、`SiliconFlow`、`CommandCode`、`Cline Pass`、`Ollama Cloud`、`OpenKodo`
-  - 自动复用 DSH 凭据库（`ctx.credentials`），明文密钥绝不落盘到插件配置 JSON。
+- **三种常驻位置自由切换**（在卡片底栏或「设置 → 模型余量」中一键切换）：
+  1. **右下角可收拢/展开总览卡片**（默认）：收起为紧凑圆环胶囊，展开一览全部余量与重置倒计时；
+  2. **左侧栏底部可收拢卡片**：挂在左侧栏工作区下方、设置按钮上方，零遮挡对话与输入框；
+  3. **优化版底部状态栏**：支持鼠标滚轮横向滚动 + 溢出左右滚动箭头，不再遮挡靠后条目。
+- **彩色环形进度条 + 逐窗口独立展示**：5h / 周 / 月 / 积分每个窗口均有独立彩色 SVG 圆环（充裕绿 / 中等蓝 / 偏低琥珀 / 告急红），一眼分辨余量状态。
+- **精细化选取（含 Magpie 所有子渠道与窗口）**：在独立设置页「设置 → 模型余量」中可逐项勾选/隐藏每个余量卡片、单独勾选 5h/周/月/余额窗口，并支持上下调整顺序。
+- **会话完成后自动精准刷新**：监听 DSH `agent/status`（`running -> idle`），仅刷新本轮实际使用模型对应的余量源，并通过 SSE 实时更新界面。
+- **多数据源开箱即用**：自动发现 `Antigravity (dsh-agy-link)`、`Magpie 网关 (/magpie/quotas/cards)`、智谱 `GLM / Z.ai`、`Kimi Code / Moonshot`、`Claude Pro/Max`、`Codex / ChatGPT`、`MiniMax`、`DeepSeek 余额`、`OpenRouter`、`SiliconFlow`、`CommandCode`、`Cline Pass`、`Ollama Cloud`、`OpenKodo`，密钥安全存放在 DSH 凭据库中。
 
 ## 一键安装
 

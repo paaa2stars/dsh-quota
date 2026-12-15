@@ -28,7 +28,8 @@ writeFileSync(join(LIB_DIR, 'index.js'), hostOut, 'utf8');
 const CLIENT_MODULES = [
   'src/client/api.js',
   'src/client/styles.js',
-  'src/client/quota-bar.js',
+  'src/client/rings.js',
+  'src/client/quota-views.js',
   'src/client/settings-panel.js',
   'src/client/index.js',
 ];

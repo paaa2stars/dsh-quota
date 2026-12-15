@@ -36,15 +36,21 @@ export function resolveStoragePath(ctx) {
   return join(resolveDshHome(ctx), 'storages', 'model-quota.json');
 }
 
+const VALID_PLACEMENTS = new Set(['corner', 'sidebar', 'bottom', 'off']);
+
 export function createDefaultConfig() {
   return {
     version: CONFIG_VERSION,
     initialized: false,
-    showBar: true,
+    placement: 'corner', // 'corner' | 'sidebar' | 'bottom' | 'off'
+    cornerCollapsed: false,
+    sidebarCollapsed: false,
     displayMode: 'remaining', // 'remaining' | 'used'
     autoRefreshOnTurnEnd: true,
     refreshIntervalMinutes: 10, // 0 = manual + turn-end only
     hiddenItemIds: [],
+    hiddenWindowKeys: [],
+    itemOrder: [],
     providers: {}, // { [id]: { enabled: boolean, baseUrl?: string, region?: string } }
   };
 }
@@ -54,7 +60,13 @@ export function normalizeConfig(raw) {
   if (!raw || typeof raw !== 'object') return base;
 
   base.initialized = Boolean(raw.initialized);
-  base.showBar = raw.showBar !== false;
+  if (typeof raw.placement === 'string' && VALID_PLACEMENTS.has(raw.placement)) {
+    base.placement = raw.placement;
+  } else if (raw.showBar === false) {
+    base.placement = 'off';
+  }
+  base.cornerCollapsed = Boolean(raw.cornerCollapsed);
+  base.sidebarCollapsed = Boolean(raw.sidebarCollapsed);
   base.displayMode = raw.displayMode === 'used' ? 'used' : 'remaining';
   base.autoRefreshOnTurnEnd = raw.autoRefreshOnTurnEnd !== false;
   const interval = Number(raw.refreshIntervalMinutes);
@@ -64,8 +76,16 @@ export function normalizeConfig(raw) {
   if (Array.isArray(raw.hiddenItemIds)) {
     base.hiddenItemIds = [...new Set(raw.hiddenItemIds.filter((x) => typeof x === 'string' && x.length > 0))].slice(
       0,
-      200,
+      300,
     );
+  }
+  if (Array.isArray(raw.hiddenWindowKeys)) {
+    base.hiddenWindowKeys = [
+      ...new Set(raw.hiddenWindowKeys.filter((x) => typeof x === 'string' && x.length > 0)),
+    ].slice(0, 600);
+  }
+  if (Array.isArray(raw.itemOrder)) {
+    base.itemOrder = [...new Set(raw.itemOrder.filter((x) => typeof x === 'string' && x.length > 0))].slice(0, 300);
   }
 
   if (raw.providers && typeof raw.providers === 'object') {

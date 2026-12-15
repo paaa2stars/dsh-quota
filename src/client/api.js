@@ -1,7 +1,5 @@
 /**
- * Browser HTTP + SSE store for `dsh-model-quota`.
- * Uses `document.baseURI` so requests stay same-origin in both Electron (`dsh-app://app/`)
- * and Web deployments, carrying DSH authentication cookies automatically.
+ * Browser HTTP + SSE store & shared display helpers for `dsh-model-quota` ("模型余量").
  */
 
 const API_BASE = 'dsh-model-quota/api';
@@ -32,6 +30,10 @@ async function apiRequest(subpath, options = {}) {
   return data;
 }
 
+export function windowKeyOf(itemId, winId) {
+  return `${itemId}::${winId}`;
+}
+
 export function formatCountdownClient(iso, nowMs = Date.now()) {
   if (!iso) return '';
   const target = Date.parse(iso);
@@ -39,15 +41,15 @@ export function formatCountdownClient(iso, nowMs = Date.now()) {
   const diffMs = target - nowMs;
   if (diffMs <= 0) return '即将重置';
   const totalMinutes = Math.ceil(diffMs / 60000);
-  if (totalMinutes < 60) return `${totalMinutes}m 后重置`;
+  if (totalMinutes < 60) return `${totalMinutes}m`;
   const totalHours = Math.floor(totalMinutes / 60);
   const remMin = totalMinutes % 60;
   if (totalHours < 24) {
-    return remMin > 0 ? `${totalHours}h ${remMin}m 后重置` : `${totalHours}h 后重置`;
+    return remMin > 0 ? `${totalHours}h${remMin}m` : `${totalHours}h`;
   }
   const days = Math.floor(totalHours / 24);
   const remHours = totalHours % 24;
-  return remHours > 0 ? `${days}d ${remHours}h 后重置` : `${days}d 后重置`;
+  return remHours > 0 ? `${days}d${remHours}h` : `${days}d`;
 }
 
 export function formatRelativeTime(ts, nowMs = Date.now()) {
@@ -59,33 +61,130 @@ export function formatRelativeTime(ts, nowMs = Date.now()) {
   return `${Math.floor(diffSec / 86400)}d 前`;
 }
 
-export function toneOfWindow(win) {
-  if (!win || typeof win.usedPercent !== 'number') return 'ok';
+/** Short human tag for a window (5h / 周 / 月 / 积分 / 余额). */
+export function shortWindowTag(win) {
+  const id = String(win?.id || '').toLowerCase();
+  const label = String(win?.label || '').trim();
+  const lower = label.toLowerCase();
+  if (id === '5h' || /5\s*h|5\s*小时/i.test(lower)) return '5h';
+  if (id === '7d' || /7\s*d|7\s*天|week|周/i.test(lower)) return '周';
+  if (id === 'monthly' || /month|月/i.test(lower)) return '月';
+  if (id === 'balance' || /余额|balance/i.test(lower)) return '余额';
+  if (id === 'credits' || /credit|积分/i.test(lower)) return '积分';
+  return label.length <= 4 ? label : label.slice(0, 4);
+}
+
+/**
+ * Semantic health level based on true remaining percentage (always consistent
+ * whether displaying remaining % or used %).
+ *   - 'high'   (> 50% left)   -> emerald green
+ *   - 'mid'    (30%..50% left)-> vivid blue
+ *   - 'warn'   (15%..30% left)-> warm amber
+ *   - 'danger' (<= 15% left)  -> coral red
+ */
+export function healthLevelOfWindow(win) {
+  if (!win || typeof win.usedPercent !== 'number' || !Number.isFinite(win.usedPercent)) return 'neutral';
   const rem = 100 - win.usedPercent;
   if (rem <= 15) return 'danger';
   if (rem <= 30) return 'warn';
-  return 'ok';
+  if (rem <= 50) return 'mid';
+  return 'high';
+}
+
+export function ringColorOfLevel(level) {
+  switch (level) {
+    case 'danger':
+      return '#ef4444';
+    case 'warn':
+      return '#f59e0b';
+    case 'mid':
+      return '#3b82f6';
+    case 'high':
+      return '#10b981';
+    default:
+      return '#64748b';
+  }
 }
 
 export function displayPct(win, displayMode) {
-  if (!win || typeof win.usedPercent !== 'number') return null;
+  if (!win || typeof win.usedPercent !== 'number' || !Number.isFinite(win.usedPercent)) return null;
   const val = displayMode === 'used' ? win.usedPercent : (win.remainingPercent ?? 100 - win.usedPercent);
   return Math.round(Math.max(0, Math.min(100, val)));
 }
 
+/**
+ * Flatten, filter, and order visible items + windows across all enabled sources.
+ * Also returns raw status placeholders for enabled sources in loading/error states.
+ */
+export function selectVisibleEntries(snap) {
+  const cfg = snap?.config || {};
+  const hiddenItems = new Set(cfg.hiddenItemIds || []);
+  const hiddenWindows = new Set(cfg.hiddenWindowKeys || []);
+  const order = Array.isArray(cfg.itemOrder) ? cfg.itemOrder : [];
+  const orderIndex = new Map(order.map((id, i) => [id, i]));
+  const refreshingSet = new Set(snap?.refreshingIds || []);
+
+  const items = [];
+  const statusEntries = [];
+  let latestFetchedAt = 0;
+
+  for (const src of snap?.sources || []) {
+    if (src.fetchedAt > latestFetchedAt) latestFetchedAt = src.fetchedAt;
+    const isRefreshing = refreshingSet.has(src.sourceId);
+
+    if (Array.isArray(src.items) && src.items.length > 0) {
+      for (const item of src.items) {
+        if (hiddenItems.has(item.id)) continue;
+        const visibleWindows = (item.windows || []).filter(
+          (w) => !hiddenWindows.has(windowKeyOf(item.id, w.id)),
+        );
+        if (visibleWindows.length === 0 && (item.windows || []).length > 0) continue;
+        items.push({
+          kind: 'item',
+          sourceId: src.sourceId,
+          sourceLabel: src.label || src.sourceId,
+          item: { ...item, windows: visibleWindows },
+          isRefreshing,
+        });
+      }
+    } else if (src.status === 'error' || src.status === 'loading') {
+      statusEntries.push({
+        kind: 'status',
+        sourceId: src.sourceId,
+        label: src.label || src.sourceId,
+        status: src.status,
+        message: src.message || '',
+        isRefreshing,
+      });
+    }
+  }
+
+  items.sort((a, b) => {
+    const ra = orderIndex.has(a.item.id) ? orderIndex.get(a.item.id) : Number.MAX_SAFE_INTEGER;
+    const rb = orderIndex.has(b.item.id) ? orderIndex.get(b.item.id) : Number.MAX_SAFE_INTEGER;
+    return ra - rb;
+  });
+
+  return { items, statusEntries, latestFetchedAt };
+}
+
 export function createQuotaClientStore(ctx) {
   let state = {
-    status: 'idle', // 'idle' | 'loading' | 'ready' | 'error'
+    status: 'idle',
     saving: false,
     error: null,
     config: {
       version: 1,
       initialized: false,
-      showBar: true,
+      placement: 'corner',
+      cornerCollapsed: false,
+      sidebarCollapsed: false,
       displayMode: 'remaining',
       autoRefreshOnTurnEnd: true,
       refreshIntervalMinutes: 10,
       hiddenItemIds: [],
+      hiddenWindowKeys: [],
+      itemOrder: [],
       providers: {},
     },
     sources: [],
@@ -122,7 +221,6 @@ export function createQuotaClientStore(ctx) {
     if (Date.now() - last < 15_000) return;
     triggeredClientRefresh.set(key, Date.now());
 
-    // Browser session carries DSH auth cookies — trigger agy-link refresh, then re-read pool.json.
     const url = new URL(trigger.path.replace(/^\//, ''), document.baseURI).href;
     fetch(url, {
       method: trigger.method || 'POST',
@@ -201,7 +299,13 @@ export function createQuotaClientStore(ctx) {
   }
 
   async function updateConfig(patch) {
-    setState({ saving: true, error: null });
+    // Optimistically apply lightweight UI preferences so collapse/placement/filter feels instant.
+    const prevConfig = state.config;
+    setState({
+      saving: true,
+      error: null,
+      config: { ...prevConfig, ...patch },
+    });
     try {
       const res = await apiRequest('config', {
         method: 'POST',
@@ -213,6 +317,7 @@ export function createQuotaClientStore(ctx) {
     } catch (err) {
       setState({
         saving: false,
+        config: prevConfig,
         error: err instanceof Error ? err.message : String(err),
       });
       throw err;

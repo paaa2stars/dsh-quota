@@ -340,11 +340,22 @@ test('HTTP API supports state, config, credential save (no secret leak), and ref
     assert.equal(dsProv.enabled, true);
     assert.equal(dsProv.credential.configured, true);
 
-    // Update display mode
-    const rCfg = await invokeApi(handler, 'POST', '/config', { displayMode: 'used', refreshIntervalMinutes: 15 });
+    // Update display mode, placement, and fine-grained item/window filters
+    const rCfg = await invokeApi(handler, 'POST', '/config', {
+      placement: 'sidebar',
+      displayMode: 'used',
+      refreshIntervalMinutes: 15,
+      hiddenItemIds: ['magpie:deepseek:default'],
+      hiddenWindowKeys: ['agy-link:acc_1:google::7d'],
+      itemOrder: ['agy-link:acc_1:google', 'deepseek:default'],
+    });
     assert.equal(rCfg.status, 200);
+    assert.equal(rCfg.json.config.placement, 'sidebar');
     assert.equal(rCfg.json.config.displayMode, 'used');
     assert.equal(rCfg.json.config.refreshIntervalMinutes, 15);
+    assert.deepEqual(rCfg.json.config.hiddenItemIds, ['magpie:deepseek:default']);
+    assert.deepEqual(rCfg.json.config.hiddenWindowKeys, ['agy-link:acc_1:google::7d']);
+    assert.deepEqual(rCfg.json.config.itemOrder, ['agy-link:acc_1:google', 'deepseek:default']);
 
     // Explicit refresh
     const rRef = await invokeApi(handler, 'POST', '/refresh', { sourceIds: ['deepseek'] });
@@ -407,6 +418,9 @@ test('built lib/client.js loads via window.__ModuleLoader__ and mounts shell.bot
     },
   });
 
+  assert.ok(slots.some((s) => s.name === 'shell.overlay' && s.id === 'dsh-model-quota.corner'));
+  assert.ok(slots.some((s) => s.name === 'sidebar.footer.action' && s.id === 'dsh-model-quota.sidebar'));
   assert.ok(slots.some((s) => s.name === 'shell.bottom' && s.id === 'dsh-model-quota.bar'));
-  assert.ok(slots.some((s) => s.name === 'settings.models.footer' && s.id === 'dsh-model-quota.settings'));
+  assert.ok(slots.some((s) => s.name === 'settings.section' && s.id === 'model-quota'));
+  assert.ok(slots.some((s) => s.name === 'settings.section.icon' && s.id === 'model-quota'));
 });

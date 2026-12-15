@@ -156,13 +156,17 @@ else
   tar -czf "$TARBALL_PATH" -C "$TMP_STAGE" package
 fi
 
+# Prefer --offline first since this plugin has zero external dependencies and avoids
+# transient network failures on unrelated remote plugins in the profile.
 say "通过 dsh plugin 安装并自动挂载 bundle..."
-"$DSH_BIN" plugin --profile "$PROFILE_NAME" add "file:$TARBALL_REL"
+if ! "$DSH_BIN" plugin --profile "$PROFILE_NAME" add --offline "file:$TARBALL_REL" 2>/dev/null; then
+  "$DSH_BIN" plugin --profile "$PROFILE_NAME" add --prefer-offline "file:$TARBALL_REL"
+fi
 
 say "安装完成！"
 say "请重启 DeepSeek Harness 使插件生效。"
 say "生效后："
-say "  • 窗口底部常驻状态栏实时显示所有订阅模型额度（不遮挡聊天/输入/侧栏）"
-say "  • 点击底部额度条可展开详细窗口、重置倒计时与手动刷新"
-say "  • 每次会话完成后自动刷新该会话所用模型的额度"
-say "  • 可在「设置 → 模型」底部管理订阅渠道与刷新策略"
+say "  • 默认在右下角展示可收拢/展开的「模型余量」总览卡片（带各时间窗口彩色圆环进度）"
+say "  • 支持随时一键切换：右下角卡片 / 左侧栏底部 / 底部状态栏（滚轮横向滚动）"
+say "  • 每次会话完成后自动刷新该会话所用模型的余量"
+say "  • 可在独立设置页「设置 → 模型余量」精细勾选渠道、Magpie 子项及单个时间窗口"

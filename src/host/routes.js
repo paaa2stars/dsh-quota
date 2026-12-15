@@ -111,7 +111,13 @@ export function createApiHandler(ctx, manager, store) {
 
         await store.update((draft) => {
           draft.initialized = true;
-          if (typeof body.showBar === 'boolean') draft.showBar = body.showBar;
+          if (typeof body.placement === 'string' && ['corner', 'sidebar', 'bottom', 'off'].includes(body.placement)) {
+            draft.placement = body.placement;
+          } else if (typeof body.showBar === 'boolean') {
+            draft.placement = body.showBar ? (draft.placement === 'off' ? 'corner' : draft.placement) : 'off';
+          }
+          if (typeof body.cornerCollapsed === 'boolean') draft.cornerCollapsed = body.cornerCollapsed;
+          if (typeof body.sidebarCollapsed === 'boolean') draft.sidebarCollapsed = body.sidebarCollapsed;
           if (body.displayMode === 'remaining' || body.displayMode === 'used') {
             draft.displayMode = body.displayMode;
           }
@@ -126,6 +132,12 @@ export function createApiHandler(ctx, manager, store) {
           }
           if (Array.isArray(body.hiddenItemIds)) {
             draft.hiddenItemIds = body.hiddenItemIds.filter((x) => typeof x === 'string');
+          }
+          if (Array.isArray(body.hiddenWindowKeys)) {
+            draft.hiddenWindowKeys = body.hiddenWindowKeys.filter((x) => typeof x === 'string');
+          }
+          if (Array.isArray(body.itemOrder)) {
+            draft.itemOrder = body.itemOrder.filter((x) => typeof x === 'string');
           }
           if (body.providers && typeof body.providers === 'object') {
             for (const [id, patch] of Object.entries(body.providers)) {
