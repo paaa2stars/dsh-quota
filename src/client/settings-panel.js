@@ -33,6 +33,21 @@ function normalizeIntervalOption(minutes) {
 export function createSettingsPanelComponent(React, store) {
   const h = React.createElement;
 
+  function PillSwitch({ checked, disabled, onChange, ariaLabel }) {
+    return h(
+      'label',
+      { className: 'dsh-mq-switch', 'aria-label': ariaLabel },
+      h('input', {
+        type: 'checkbox',
+        checked: Boolean(checked),
+        disabled: Boolean(disabled),
+        onChange: (e) => onChange(e.target.checked),
+      }),
+      h('span', { className: 'dsh-mq-switch-track' }),
+      h('span', { className: 'dsh-mq-switch-thumb' }),
+    );
+  }
+
   return function ModelQuotaSettingsPage() {
     const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
     const [showProviders, setShowProviders] = React.useState(false);
@@ -139,131 +154,122 @@ export function createSettingsPanelComponent(React, store) {
       'div',
       { className: 'dsh-mq-page', 'aria-label': '模型余量设置' },
 
-      // Card 1: Display & Refresh Preferences (no redundant refresh button)
+      // Page title outside cards (matches native DSH settings pages)
+      h('h2', { className: 'dsh-mq-page-title' }, '模型余量'),
+
+      snap.error ? h('div', { className: 'dsh-mq-error-text' }, snap.error) : null,
+
+      // Group 1: General display & refresh preferences
       h(
         'section',
-        { className: 'dsh-mq-card' },
+        { className: 'dsh-mq-group' },
+        h('h3', { className: 'dsh-mq-group-title' }, '常规'),
         h(
           'div',
-          { className: 'dsh-mq-card-head' },
+          { className: 'dsh-mq-card' },
           h(
             'div',
-            null,
-            h('h3', { className: 'dsh-mq-card-title' }, '模型余量'),
-            h(
-              'p',
-              { className: 'dsh-mq-card-sub' },
-              '随时查看各模型订阅配额、积分与余额，并在会话完成后自动刷新所用模型的余量。',
-            ),
-          ),
-        ),
-
-        snap.error ? h('div', { className: 'dsh-mq-error-text', style: { marginBottom: '8px' } }, snap.error) : null,
-
-        h(
-          'div',
-          { className: 'dsh-mq-section' },
-          h(
-            'div',
-            { className: 'dsh-mq-row' },
+            { className: 'dsh-mq-setting-row' },
             h(
               'div',
-              { style: { display: 'inline-flex', alignItems: 'center', gap: '8px' } },
-              h('span', { style: { fontSize: '12.5px' } }, '常驻展示位置'),
-              h(
-                'select',
-                {
-                  className: 'dsh-mq-select',
-                  value: cfg.placement || 'corner',
-                  disabled: snap.saving,
-                  onChange: (e) => store.updateConfig({ placement: e.target.value }).catch(() => {}),
-                },
-                h('option', { value: 'corner' }, '右下角可收拢总览卡片'),
-                h('option', { value: 'sidebar' }, '左侧栏底部可收拢卡片'),
-                h('option', { value: 'bottom' }, '底部状态栏（滚轮可横向滚动）'),
-                h('option', { value: 'off' }, '隐藏（仅在设置页查看）'),
-              ),
+              { className: 'dsh-mq-row-meta' },
+              h('div', { className: 'dsh-mq-row-title' }, '常驻展示位置'),
+              h('div', { className: 'dsh-mq-row-desc' }, '选择余量面板的展示位置，也可在浮窗或底栏随时切换'),
             ),
             h(
-              'div',
-              { style: { display: 'inline-flex', alignItems: 'center', gap: '8px' } },
-              h('span', { style: { fontSize: '12.5px' } }, '进度显示'),
-              h(
-                'select',
-                {
-                  className: 'dsh-mq-select',
-                  value: displayMode,
-                  disabled: snap.saving,
-                  onChange: (e) => store.updateConfig({ displayMode: e.target.value }).catch(() => {}),
-                },
-                h('option', { value: 'remaining' }, '剩余比例'),
-                h('option', { value: 'used' }, '已用比例'),
-              ),
+              'select',
+              {
+                className: 'dsh-mq-select',
+                value: cfg.placement || 'corner',
+                disabled: snap.saving,
+                onChange: (e) => store.updateConfig({ placement: e.target.value }).catch(() => {}),
+              },
+              h('option', { value: 'corner' }, '右下角可收拢总览卡片'),
+              h('option', { value: 'sidebar' }, '左侧栏底部可收拢卡片'),
+              h('option', { value: 'bottom' }, '底部状态栏（滚轮可横向滚动）'),
+              h('option', { value: 'off' }, '隐藏（仅在设置页查看）'),
             ),
           ),
+
           h(
             'div',
-            { className: 'dsh-mq-row' },
+            { className: 'dsh-mq-setting-row' },
             h(
-              'label',
-              { className: 'dsh-mq-toggle' },
-              h('input', {
-                type: 'checkbox',
-                checked: cfg.autoRefreshOnTurnEnd !== false,
+              'div',
+              { className: 'dsh-mq-row-meta' },
+              h('div', { className: 'dsh-mq-row-title' }, '进度显示'),
+              h('div', { className: 'dsh-mq-row-desc' }, '圆环进度条默认显示剩余比例，也可切换为已用比例'),
+            ),
+            h(
+              'select',
+              {
+                className: 'dsh-mq-select',
+                value: displayMode,
+                disabled: snap.saving,
+                onChange: (e) => store.updateConfig({ displayMode: e.target.value }).catch(() => {}),
+              },
+              h('option', { value: 'remaining' }, '剩余比例'),
+              h('option', { value: 'used' }, '已用比例'),
+            ),
+          ),
+
+          h(
+            'div',
+            { className: 'dsh-mq-setting-row' },
+            h(
+              'div',
+              { className: 'dsh-mq-row-meta' },
+              h('div', { className: 'dsh-mq-row-title' }, '会话完成后自动刷新'),
+              h('div', { className: 'dsh-mq-row-desc' }, '每次对话结束自动刷新本次所用模型的余量'),
+            ),
+            h(PillSwitch, {
+              checked: cfg.autoRefreshOnTurnEnd !== false,
+              disabled: snap.saving,
+              ariaLabel: '会话完成后自动刷新',
+              onChange: (checked) => store.updateConfig({ autoRefreshOnTurnEnd: checked }).catch(() => {}),
+            }),
+          ),
+
+          h(
+            'div',
+            { className: 'dsh-mq-setting-row' },
+            h(
+              'div',
+              { className: 'dsh-mq-row-meta' },
+              h('div', { className: 'dsh-mq-row-title' }, '后台定时刷新'),
+              h('div', { className: 'dsh-mq-row-desc' }, '按固定间隔在后台自动同步全部启用渠道的余量'),
+            ),
+            h(
+              'select',
+              {
+                className: 'dsh-mq-select',
+                value: normalizeIntervalOption(cfg.refreshIntervalMinutes ?? 15),
                 disabled: snap.saving,
                 onChange: (e) =>
-                  store.updateConfig({ autoRefreshOnTurnEnd: e.target.checked }).catch(() => {}),
-              }),
-              h('span', null, '会话完成后自动刷新所用模型余量'),
-            ),
-            h(
-              'div',
-              { style: { display: 'inline-flex', alignItems: 'center', gap: '8px' } },
-              h('span', { style: { fontSize: '12.5px' } }, '后台定时刷新'),
-              h(
-                'select',
-                {
-                  className: 'dsh-mq-select',
-                  value: normalizeIntervalOption(cfg.refreshIntervalMinutes ?? 15),
-                  disabled: snap.saving,
-                  onChange: (e) =>
-                    store.updateConfig({ refreshIntervalMinutes: Number(e.target.value) }).catch(() => {}),
-                },
-                INTERVAL_OPTIONS.map((opt) => h('option', { key: opt.value, value: opt.value }, opt.label)),
-              ),
+                  store.updateConfig({ refreshIntervalMinutes: Number(e.target.value) }).catch(() => {}),
+              },
+              INTERVAL_OPTIONS.map((opt) => h('option', { key: opt.value, value: opt.value }, opt.label)),
             ),
           ),
         ),
       ),
 
-      // Card 2: Fine-grained item & window picker + custom aliases + live quota preview
+      // Group 2: Fine-grained item & window picker + custom aliases + live quota preview
       h(
         'section',
-        { className: 'dsh-mq-card' },
+        { className: 'dsh-mq-group' },
         h(
           'div',
-          { className: 'dsh-mq-card-head', style: { marginBottom: '8px' } },
-          h(
-            'div',
-            null,
-            h('h3', { className: 'dsh-mq-card-title' }, '展示项与窗口精细选取'),
-            h(
-              'p',
-              { className: 'dsh-mq-card-sub' },
-              '可逐项勾选展示的渠道与子项（含 Magpie 所有子渠道）、设置自定义别名、开关单个时间窗口，并实时预览余量效果。',
-            ),
-          ),
+          { className: 'dsh-mq-group-head' },
+          h('h3', { className: 'dsh-mq-group-title' }, '展示项与窗口'),
+          h('span', { className: 'dsh-mq-group-sub' }, '逐项勾选渠道与时间窗口、设置别名并实时预览'),
         ),
-        rawItems.length === 0
-          ? h(
-              'div',
-              { className: 'dsh-mq-prov-desc' },
-              '尚未拉取到余量项，请在下方启用对应渠道。',
-            )
-          : h(
-              'div',
-              { className: 'dsh-mq-prov-list' },
-              rawItems.map(({ sourceBadge, item }, idx) => {
+        h(
+          'div',
+          { className: 'dsh-mq-card' },
+          rawItems.length === 0
+            ? h('div', { className: 'dsh-mq-empty-row' }, '尚未拉取到余量项，请在下方启用对应数据源。')
+            : rawItems.map(({ sourceBadge, item }, idx) => {
                 const visible = !hiddenItems.has(item.id);
                 const windows = item.windows || [];
                 const visibleWindows = windows.filter((w) => !hiddenWindows.has(windowKeyOf(item.id, w.id)));
@@ -273,7 +279,7 @@ export function createSettingsPanelComponent(React, store) {
 
                 return h(
                   'div',
-                  { key: item.id, className: 'dsh-mq-prov-item' },
+                  { key: item.id, className: 'dsh-mq-item-row' },
                   h(
                     'div',
                     { className: 'dsh-mq-row' },
@@ -286,7 +292,7 @@ export function createSettingsPanelComponent(React, store) {
                         disabled: snap.saving,
                         onChange: (e) => toggleItemVisibility(item.id, e.target.checked),
                       }),
-                      h('span', { style: { fontWeight: 600 } }, shownName),
+                      h('span', { style: { fontWeight: 500 } }, shownName),
                       h('span', { className: 'dsh-mq-pill' }, sourceBadge),
                       hasAlias
                         ? h(
@@ -378,78 +384,102 @@ export function createSettingsPanelComponent(React, store) {
                     : null,
                 );
               }),
-            ),
+        ),
       ),
 
-      // Card 3: Provider Sources & Credentials
+      // Group 3: Provider Sources & Credentials
       h(
         'section',
-        { className: 'dsh-mq-card' },
+        { className: 'dsh-mq-group' },
         h(
           'div',
-          { className: 'dsh-mq-row' },
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsh-mq-btn',
-              onClick: () => setShowProviders((v) => !v),
-            },
-            `${showProviders ? '▾' : '▸'} 数据源与凭据配置（已启用 ${enabledCount}/${providers.length}）`,
-          ),
-          h('span', { className: 'dsh-mq-prov-desc' }, '自动复用 DSH 凭据库，无需重复填写已有 Key'),
+          { className: 'dsh-mq-group-head' },
+          h('h3', { className: 'dsh-mq-group-title' }, '数据源与凭据'),
+          h('span', { className: 'dsh-mq-group-sub' }, '自动复用 DSH 凭据库，无需重复填写已有 Key'),
         ),
-        showProviders
-          ? h(
+        h(
+          'div',
+          { className: 'dsh-mq-card' },
+          h(
+            'div',
+            { className: 'dsh-mq-setting-row' },
+            h(
               'div',
-              { className: 'dsh-mq-prov-list' },
-              providers.map((prov) => {
+              { className: 'dsh-mq-row-meta' },
+              h('div', { className: 'dsh-mq-row-title' }, '已启用数据源'),
+              h(
+                'div',
+                { className: 'dsh-mq-row-desc' },
+                `当前已启用 ${enabledCount} / ${providers.length} 个渠道，展开可单独启停或覆盖凭据`,
+              ),
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-mq-btn',
+                onClick: () => setShowProviders((v) => !v),
+              },
+              showProviders ? '收起列表' : '展开配置',
+            ),
+          ),
+
+          showProviders
+            ? providers.map((prov) => {
                 const isEditing = editingId === prov.id;
                 const cred = prov.credential || { configured: false, source: 'none', mask: '' };
                 const canConfigure = Boolean(prov.pluginCredentialRef || prov.hasBaseUrl);
 
                 return h(
                   'div',
-                  { key: prov.id, className: 'dsh-mq-prov-item' },
+                  { key: prov.id, className: 'dsh-mq-item-row' },
                   h(
                     'div',
                     { className: 'dsh-mq-row' },
                     h(
-                      'label',
-                      { className: 'dsh-mq-toggle' },
-                      h('input', {
-                        type: 'checkbox',
+                      'div',
+                      { className: 'dsh-mq-row-meta' },
+                      h(
+                        'div',
+                        { className: 'dsh-mq-row-title' },
+                        h('span', null, prov.label),
+                        h(
+                          'span',
+                          { className: 'dsh-mq-pill' },
+                          cred.configured
+                            ? cred.mask
+                              ? `已就绪 (${cred.mask})`
+                              : '已自动识别'
+                            : '未配置凭据',
+                        ),
+                      ),
+                      h('div', { className: 'dsh-mq-prov-desc' }, prov.description),
+                    ),
+                    h(
+                      'div',
+                      { style: { display: 'inline-flex', alignItems: 'center', gap: '10px' } },
+                      canConfigure
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'dsh-mq-btn',
+                              onClick: () => openEdit(prov),
+                            },
+                            isEditing ? '收起' : '配置',
+                          )
+                        : null,
+                      h(PillSwitch, {
                         checked: Boolean(prov.enabled),
                         disabled: snap.saving,
-                        onChange: (e) =>
+                        ariaLabel: `启用 ${prov.label}`,
+                        onChange: (checked) =>
                           store
-                            .updateConfig({ providers: { [prov.id]: { enabled: e.target.checked } } })
+                            .updateConfig({ providers: { [prov.id]: { enabled: checked } } })
                             .catch(() => {}),
                       }),
-                      h('span', { style: { fontWeight: 500 } }, prov.label),
-                      h(
-                        'span',
-                        { className: 'dsh-mq-pill' },
-                        cred.configured
-                          ? cred.mask
-                            ? `已就绪 (${cred.mask})`
-                            : '已自动识别'
-                          : '未配置凭据',
-                      ),
                     ),
-                    canConfigure
-                      ? h(
-                          'button',
-                          {
-                            type: 'button',
-                            className: 'dsh-mq-btn',
-                            onClick: () => openEdit(prov),
-                          },
-                          isEditing ? '收起' : '配置',
-                        )
-                      : null,
                   ),
-                  h('div', { className: 'dsh-mq-prov-desc' }, prov.description),
                   isEditing
                     ? h(
                         'div',
@@ -500,9 +530,9 @@ export function createSettingsPanelComponent(React, store) {
                       )
                     : null,
                 );
-              }),
-            )
-          : null,
+              })
+            : null,
+        ),
       ),
     );
   };
