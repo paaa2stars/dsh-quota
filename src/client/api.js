@@ -55,10 +55,10 @@ export function sourceBadgeOf(sourceId, fallbackLabel = '') {
   return SOURCE_BADGE_MAP[sourceId] || fallbackLabel || sourceId || '';
 }
 
-export function displayNameOfItem(item, itemAliases, compact = false) {
+export function displayNameOfItem(item, itemAliases) {
   const alias = itemAliases && typeof itemAliases[item?.id] === 'string' ? itemAliases[item.id].trim() : '';
   if (alias) return alias;
-  return compact ? item?.shortLabel || item?.groupLabel || '' : item?.groupLabel || item?.shortLabel || '';
+  return item?.groupLabel || item?.shortLabel || '';
 }
 
 /**

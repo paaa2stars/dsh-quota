@@ -352,7 +352,7 @@ async function tryUrls(urls, headers, parseFn, { signal, fetchImpl }) {
 export async function queryDirectProvider(ctx, providerId, { signal, fetchImpl = fetch } = {}) {
   const meta = PROVIDER_BY_ID[providerId];
   const label = meta?.label || providerId;
-  const shortLabel = meta?.shortLabel || label;
+  const shortLabel = label;
 
   const cred = await resolveProviderCredential(ctx, providerId);
   if (!cred) {

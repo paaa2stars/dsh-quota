@@ -254,8 +254,8 @@ export function renderWindowChips(
  */
 export function renderQuotaItemCard(React, { entry, displayMode, nowMs, compact, onRefreshSource }) {
   const h = React.createElement;
-  const { item, sourceId, sourceBadge, displayName, displayShortName, isRefreshing } = entry;
-  const titleText = compact ? displayShortName || item.shortLabel : displayName || item.groupLabel || item.shortLabel;
+  const { item, sourceId, sourceBadge, displayName, isRefreshing } = entry;
+  const titleText = displayName || item.groupLabel || item.shortLabel;
 
   return h(
     'div',

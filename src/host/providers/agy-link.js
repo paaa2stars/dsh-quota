@@ -15,9 +15,9 @@ import { fetchJson } from '../net.js';
 
 const FAMILY_LABELS = {
   google: { label: 'Gemini', shortLabel: 'Gemini' },
-  argon: { label: 'Gemini Argon', shortLabel: 'Argon' },
-  anthropic: { label: 'Claude (AGY)', shortLabel: 'AGY Claude' },
-  openai: { label: 'GPT (AGY)', shortLabel: 'AGY GPT' },
+  argon: { label: 'Gemini Argon', shortLabel: 'Gemini Argon' },
+  anthropic: { label: 'Claude (AGY)', shortLabel: 'Claude (AGY)' },
+  openai: { label: 'GPT (AGY)', shortLabel: 'GPT (AGY)' },
 };
 
 export function agyPoolFilePath(ctx) {
