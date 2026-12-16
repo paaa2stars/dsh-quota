@@ -140,7 +140,7 @@ export class QuotaManager {
         cfg = await this.migrateConfigV1ToV2(cfg);
       }
       this.resetPeriodicTimer();
-      await this.refreshEnabled({ force: false, reason: 'startup' });
+      await this.refreshEnabled({ force: false, reason: 'startup', includeState: false });
     })();
     return this.bootstrapPromise;
   }
@@ -306,6 +306,21 @@ export class QuotaManager {
       .map(([id]) => id);
   }
 
+  isSourceEnabled(sourceId) {
+    return this.store.getSnapshot().providers?.[sourceId]?.enabled === true;
+  }
+
+  /** Cancel delayed work and remove state for a source disabled by the user. */
+  invalidateSource(sourceId) {
+    const timer = this.pendingTimers.get(sourceId);
+    if (timer) clearTimeout(timer);
+    this.pendingTimers.delete(sourceId);
+    this.pendingReruns.delete(sourceId);
+    this.lastAutoRefreshAt.delete(sourceId);
+    this.refreshingIds.delete(sourceId);
+    this.snapshots.delete(sourceId);
+  }
+
   /**
    * Return enabled source IDs that have at least one visible (checked) item/window
    * for periodic refresh. Sources whose items (or all windows of those items) are all
@@ -343,7 +358,9 @@ export class QuotaManager {
     this.periodicTimer = setInterval(() => {
       const targets = this.getActivePeriodicSourceIds();
       if (targets.length === 0) return;
-      this.refreshEnabled({ sourceIds: targets, force: false, reason: 'periodic' }).catch(() => {});
+      this.refreshEnabled({ sourceIds: targets, force: false, reason: 'periodic', includeState: false }).catch(
+        () => {},
+      );
     }, minutes * 60_000);
     this.periodicTimer.unref?.();
   }
@@ -422,6 +439,7 @@ export class QuotaManager {
    * when a newer force/turn-end request arrives while an earlier fetch is in flight).
    */
   async refreshOne(sourceId, { force = true, reason = 'manual', model = null } = {}) {
+    if (this.disposed || !this.isSourceEnabled(sourceId)) return null;
     if (sourceId === 'agy-link') {
       this.syncAgyPoolWatcher();
     }
@@ -464,17 +482,30 @@ export class QuotaManager {
         }),
       )
       .then((snap) => {
+        if (this.disposed || !this.isSourceEnabled(sourceId)) return null;
+        const previous = this.snapshots.get(sourceId);
+        if (snap.status === 'error' && Array.isArray(previous?.items) && previous.items.length > 0) {
+          snap = {
+            ...snap,
+            items: previous.items,
+            fetchedAt: previous.fetchedAt || snap.fetchedAt,
+            stale: true,
+          };
+        }
         this.snapshots.set(sourceId, snap);
         return snap;
       })
       .catch((err) => {
+        if (this.disposed || !this.isSourceEnabled(sourceId)) return null;
+        const previous = this.snapshots.get(sourceId);
         const fallback = {
           sourceId,
-          label: sourceId,
+          label: previous?.label || sourceId,
           status: 'error',
           message: err instanceof Error ? err.message : '刷新失败',
-          fetchedAt: Date.now(),
-          items: this.snapshots.get(sourceId)?.items || [],
+          fetchedAt: previous?.fetchedAt || Date.now(),
+          items: previous?.items || [],
+          ...(Array.isArray(previous?.items) && previous.items.length > 0 ? { stale: true } : {}),
         };
         this.snapshots.set(sourceId, fallback);
         return fallback;
@@ -488,13 +519,17 @@ export class QuotaManager {
         } else {
           this.refreshingIds.delete(sourceId);
         }
-        this.broadcast({
-          type: 'updated',
-          sourceId,
-          reason,
-          snapshot: this.snapshots.get(sourceId),
-          refreshingIds: [...this.refreshingIds],
-        });
+        if (this.isSourceEnabled(sourceId) && this.snapshots.has(sourceId)) {
+          this.broadcast({
+            type: 'updated',
+            sourceId,
+            reason,
+            snapshot: this.snapshots.get(sourceId),
+            refreshingIds: [...this.refreshingIds],
+          });
+        } else {
+          this.broadcast({ type: 'refreshing', refreshingIds: [...this.refreshingIds] });
+        }
         if (queued && !this.disposed) {
           if (queued.reason === 'turn-end') {
             this.lastAutoRefreshAt.set(sourceId, Date.now());
@@ -511,16 +546,17 @@ export class QuotaManager {
   /**
    * Refresh all enabled sources (or a caller-provided subset).
    */
-  async refreshEnabled({ sourceIds, force = true, reason = 'manual' } = {}) {
+  async refreshEnabled({ sourceIds, force = true, reason = 'manual', includeState = true } = {}) {
     const enabled = this.getEnabledSourceIds();
+    const enabledSet = new Set(enabled);
     const targets = Array.isArray(sourceIds) && sourceIds.length > 0
-      ? sourceIds.filter((id) => typeof id === 'string')
+      ? [...new Set(sourceIds.filter((id) => typeof id === 'string' && enabledSet.has(id)))]
       : enabled;
 
     await Promise.allSettled(
       targets.map((id) => this.refreshOne(id, { force, reason })),
     );
-    return this.buildStatePayload({ includeClientTriggers: Boolean(force) });
+    return includeState ? this.buildStatePayload({ includeClientTriggers: Boolean(force) }) : null;
   }
 
   /**

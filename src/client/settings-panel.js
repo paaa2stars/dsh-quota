@@ -10,6 +10,7 @@
 import {
   describeCredentialBadge,
   displayNameOfItem,
+  mergeItemOrderPreservingMissing,
   shouldShowSourceBadge,
   sourceBadgeOf,
   windowKeyOf,
@@ -116,6 +117,8 @@ export function createSettingsPanelComponent(React, store) {
             sourceId: src.sourceId,
             sourceBadge,
             item,
+            isStale: src.stale === true,
+            sourceMessage: src.message || '',
           });
         }
       } else {
@@ -175,7 +178,7 @@ export function createSettingsPanelComponent(React, store) {
       if (fromRawIdx < 0 || toRawIdx < 0) return;
       const [moved] = ids.splice(fromRawIdx, 1);
       ids.splice(toRawIdx, 0, moved);
-      store.updateConfig({ itemOrder: ids }).catch(() => {});
+      store.updateConfig({ itemOrder: mergeItemOrderPreservingMissing(cfg.itemOrder, ids) }).catch(() => {});
     }
 
     function startAliasEdit(itemId) {
@@ -414,7 +417,7 @@ export function createSettingsPanelComponent(React, store) {
                         : null,
                     )
                   : null,
-                ...visibleItems.map(({ sourceId, sourceBadge, item }, visibleIdx) => {
+                ...visibleItems.map(({ sourceId, sourceBadge, item, isStale, sourceMessage }, visibleIdx) => {
                   const visible = !hiddenItems.has(item.id);
                   const windows = item.windows || [];
                   const shownName = displayNameOfItem(item, aliases, false);
@@ -422,10 +425,7 @@ export function createSettingsPanelComponent(React, store) {
                   const showBadge = shouldShowSourceBadge(sourceId, shownName, sourceBadge, hasAlias);
                   const isEditingAlias = editingAliasId === item.id;
                   const itemRefreshing = refreshingSet.has(sourceId);
-                  const refreshTitle =
-                    showBadge && sourceBadge
-                      ? `刷新数据源：${sourceBadge}`
-                      : `刷新 ${shownName} 额度`;
+                  const refreshTitle = `刷新数据源：${sourceBadge || shownName}`;
 
                   return h(
                     'div',
@@ -564,6 +564,13 @@ export function createSettingsPanelComponent(React, store) {
                               onToggle: (win, checked) => toggleWindowVisibility(item.id, win.id, checked),
                             },
                           }),
+                        )
+                      : null,
+                    isStale
+                      ? h(
+                          'div',
+                          { className: 'dsh-q-error-text' },
+                          `刷新失败，显示上次数据：${sourceMessage || '请稍后重试'}`,
                         )
                       : null,
                   );

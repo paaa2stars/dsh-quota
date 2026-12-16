@@ -31,6 +31,20 @@ export function matchSourcesForModel(selection, enabledSourceIds = []) {
   const provider = String(selection.provider || '').trim().toLowerCase();
   const model = String(selection.model || '').trim().toLowerCase();
   const combined = `${provider}/${model}`;
+  // These platforms bill their own account, regardless of which upstream model was used.
+  // Magpie is intentionally excluded: it can also consume a user's direct subscription.
+  const independentBillingProvider =
+    provider === 'antigravity' ||
+    provider === 'agy' ||
+    provider === 'agy-link' ||
+    provider.endsWith('/antigravity') ||
+    provider.includes('openrouter') ||
+    provider.includes('siliconflow') ||
+    provider.includes('commandcode') ||
+    provider.includes('cline') ||
+    provider.includes('ollama') ||
+    provider.includes('openkodo');
+  const allowModelVendorFallback = !independentBillingProvider;
 
   /** @type {Set<string>} */
   const matched = new Set();
@@ -49,7 +63,7 @@ export function matchSourcesForModel(selection, enabledSourceIds = []) {
   // 2. DeepSeek (separate DSH account login vs API key)
   if (provider === 'deepseek-account') {
     addIfEnabled('deepseek-account');
-  } else if (provider.includes('deepseek') || /\bdeepseek\b/i.test(model)) {
+  } else if (provider.includes('deepseek') || (allowModelVendorFallback && /\bdeepseek\b/i.test(model))) {
     addIfEnabled('deepseek');
   }
 
@@ -63,7 +77,10 @@ export function matchSourcesForModel(selection, enabledSourceIds = []) {
     addIfEnabled('zai-cn');
   } else if (provider === 'zai' || provider.includes('z.ai')) {
     addIfEnabled('zai');
-  } else if (provider.includes('zcode') || model.startsWith('zcode/') || /\bglm[-_0-9]/i.test(model)) {
+  } else if (
+    provider.includes('zcode') ||
+    (allowModelVendorFallback && (model.startsWith('zcode/') || /\bglm[-_0-9]/i.test(model)))
+  ) {
     addIfEnabled('zai-cn');
     addIfEnabled('zai');
   }
@@ -75,10 +92,10 @@ export function matchSourcesForModel(selection, enabledSourceIds = []) {
     addIfEnabled('moonshot');
   } else if (provider === 'kimi-coding' || provider.includes('kimi') || model.startsWith('kimi/')) {
     addIfEnabled('kimi');
-  } else if (/\bmoonshot\b/i.test(model)) {
+  } else if (allowModelVendorFallback && /\bmoonshot\b/i.test(model)) {
     addIfEnabled('moonshot-cn');
     addIfEnabled('moonshot');
-  } else if (/\b(kimi|k2|k3)\b/i.test(model)) {
+  } else if (allowModelVendorFallback && /\b(kimi|k2|k3)\b/i.test(model)) {
     addIfEnabled('kimi');
   }
 
@@ -86,7 +103,7 @@ export function matchSourcesForModel(selection, enabledSourceIds = []) {
   if (
     provider === 'anthropic' ||
     provider.includes('claude') ||
-    (provider !== 'antigravity' && /\bclaude\b/i.test(model))
+    (allowModelVendorFallback && /\bclaude\b/i.test(model))
   ) {
     addIfEnabled('anthropic');
   }
@@ -95,7 +112,7 @@ export function matchSourcesForModel(selection, enabledSourceIds = []) {
     provider.includes('codex') ||
     provider.includes('chatgpt') ||
     provider === 'openai-codex' ||
-    /\bcodex\b/i.test(model)
+    (allowModelVendorFallback && /\bcodex\b/i.test(model))
   ) {
     addIfEnabled('codex');
   }
@@ -105,7 +122,7 @@ export function matchSourcesForModel(selection, enabledSourceIds = []) {
     addIfEnabled('minimax-cn');
   } else if (provider === 'minimax') {
     addIfEnabled('minimax');
-  } else if (/\bminimax\b/i.test(model)) {
+  } else if (allowModelVendorFallback && /\bminimax\b/i.test(model)) {
     addIfEnabled('minimax-cn');
     addIfEnabled('minimax');
   }
@@ -142,9 +159,11 @@ export function matchSourcesForModel(selection, enabledSourceIds = []) {
     'minimax',
     'minimax-cn',
   ]);
-  for (const id of enabledSourceIds) {
-    if (regionSplitIds.has(id)) continue;
-    if (combined.includes(id)) matched.add(id);
+  if (allowModelVendorFallback) {
+    for (const id of enabledSourceIds) {
+      if (regionSplitIds.has(id)) continue;
+      if (combined.includes(id)) matched.add(id);
+    }
   }
 
   return [...matched];

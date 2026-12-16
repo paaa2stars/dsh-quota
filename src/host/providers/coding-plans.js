@@ -343,19 +343,21 @@ export function parseClinePassResponse(data) {
 
 // ── Network Dispatch ───────────────────────────────────────────────────────
 
-async function tryUrls(urls, headers, parseFn, { signal, fetchImpl }) {
+async function tryUrls(urls, headers, parseFn, { signal, fetchImpl, authMessage = '' }) {
   let lastStatus = 0;
   let lastMsg = '';
   for (const url of urls) {
     try {
       const res = await fetchJson(url, { method: 'GET', headers, timeoutMs: 10000, signal, fetchImpl });
       lastStatus = res.status;
-      if (res.ok && res.data) {
-        const windows = parseFn(res.data);
-        if (windows.length > 0) return { ok: true, windows };
-      }
-      if (res.status === 401 || res.status === 403) {
-        lastMsg = '凭据认证失败 (HTTP ' + res.status + ')';
+      if (res.ok) {
+        if (res.data) {
+          const windows = parseFn(res.data);
+          if (windows.length > 0) return { ok: true, windows };
+        }
+        lastMsg = '接口返回成功，但未识别到额度数据';
+      } else if (res.status === 401 || res.status === 403) {
+        lastMsg = authMessage || `凭据认证失败 (HTTP ${res.status})`;
       } else {
         lastMsg = `HTTP ${res.status}`;
       }
@@ -449,7 +451,7 @@ export async function queryDirectProvider(ctx, providerId, { signal, fetchImpl =
         ['https://api.anthropic.com/api/oauth/usage'],
         { ...bearer, 'anthropic-beta': 'oauth-2025-04-20' },
         parseAnthropicUsageResponse,
-        { signal, fetchImpl },
+        { signal, fetchImpl, authMessage: 'Claude 登录已过期，请重新登录' },
       );
       break;
     }
@@ -463,7 +465,7 @@ export async function queryDirectProvider(ctx, providerId, { signal, fetchImpl =
         ['https://chatgpt.com/backend-api/wham/usage'],
         headers,
         parseCodexUsageResponse,
-        { signal, fetchImpl },
+        { signal, fetchImpl, authMessage: 'Codex 登录已过期，请重新登录' },
       );
       break;
     }

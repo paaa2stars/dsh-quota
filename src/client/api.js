@@ -11,7 +11,7 @@ const SOURCE_BADGE_MAP = {
   magpie: 'Magpie',
   'deepseek-account': 'DeepSeek 账号',
   deepseek: 'DeepSeek API',
-  'zai-cn': '智谱',
+  'zai-cn': '智谱 GLM',
   zai: 'Z.ai',
   kimi: 'Kimi',
   'moonshot-cn': 'Moonshot 国内',
@@ -79,6 +79,15 @@ export function displayNameOfItem(item, itemAliases, preferShort = false) {
   return preferShort
     ? item?.shortLabel || item?.groupLabel || ''
     : item?.groupLabel || item?.shortLabel || '';
+}
+
+/** Reorder currently loaded items without dropping IDs whose source is loading or unavailable. */
+export function mergeItemOrderPreservingMissing(previousOrder, nextPresentIds) {
+  const previous = Array.isArray(previousOrder) ? previousOrder : [];
+  const present = new Set(nextPresentIds);
+  const queue = [...nextPresentIds];
+  const merged = previous.map((id) => (present.has(id) ? queue.shift() : id));
+  return [...merged, ...queue.filter((id) => id !== undefined)];
 }
 
 /**
@@ -321,6 +330,8 @@ export function selectVisibleEntries(snap) {
           displayShortName,
           item: { ...item, windows: visibleWindows },
           isRefreshing,
+          isStale: src.stale === true,
+          sourceMessage: src.message || '',
         });
       }
     } else if (src.status === 'error' || src.status === 'loading') {
@@ -355,13 +366,17 @@ export function createQuotaClientStore(ctx, options = {}) {
     typeof options.clientPendingMaxMs === 'number' && options.clientPendingMaxMs > 0
       ? options.clientPendingMaxMs
       : 15_000;
+  const sseReconnectDelayMs =
+    typeof options.sseReconnectDelayMs === 'number' && options.sseReconnectDelayMs >= 0
+      ? options.sseReconnectDelayMs
+      : 5000;
 
   let state = {
     status: 'idle',
     saving: false,
     error: null,
     config: {
-      version: 1,
+      version: 2,
       initialized: false,
       placement: 'corner',
       cornerCollapsed: false,
@@ -387,6 +402,8 @@ export function createQuotaClientStore(ctx, options = {}) {
   let eventSource = null;
   let reconnectTimer = null;
   let disposed = false;
+  let loadPromise = null;
+  let needsResyncAfterReconnect = false;
 
   function emit() {
     for (const fn of listeners) {
@@ -514,16 +531,25 @@ export function createQuotaClientStore(ctx, options = {}) {
     if (!silent && state.status === 'idle') {
       setState({ status: 'loading', error: null });
     }
+    if (loadPromise) return loadPromise;
+    const job = (async () => {
+      try {
+        const res = await apiRequest('state', { method: 'GET' });
+        applyFullState(res);
+        return state;
+      } catch (err) {
+        setState({
+          status: state.status === 'ready' ? 'ready' : 'error',
+          error: err instanceof Error ? err.message : String(err),
+        });
+        throw err;
+      }
+    })();
+    loadPromise = job;
     try {
-      const res = await apiRequest('state', { method: 'GET' });
-      applyFullState(res);
-      return state;
-    } catch (err) {
-      setState({
-        status: state.status === 'ready' ? 'ready' : 'error',
-        error: err instanceof Error ? err.message : String(err),
-      });
-      throw err;
+      return await job;
+    } finally {
+      if (loadPromise === job) loadPromise = null;
     }
   }
 
@@ -673,6 +699,14 @@ export function createQuotaClientStore(ctx, options = {}) {
       const es = new EventSource(buildApiUrl('events'), { withCredentials: true });
       eventSource = es;
 
+      es.addEventListener('ready', () => {
+        if (!needsResyncAfterReconnect) return;
+        needsResyncAfterReconnect = false;
+        load(true).catch(() => {
+          needsResyncAfterReconnect = true;
+        });
+      });
+
       es.addEventListener('quota', (evt) => {
         try {
           const msg = JSON.parse(evt.data);
@@ -713,12 +747,15 @@ export function createQuotaClientStore(ctx, options = {}) {
             for (const id of [...clientPending.keys()]) {
               if (!enabledSet.has(id)) clearClientPending(id, false);
             }
-            setState({
-              config: msg.config,
-              sources: state.sources.filter((s) => enabledSet.has(s.sourceId)),
-              refreshingIds: mergeRefreshingIds(state.refreshingIds.filter((id) => enabledSet.has(id))),
+            applyFullState({
+              ...msg,
+              sources: (Array.isArray(msg.sources) ? msg.sources : state.sources).filter((s) =>
+                enabledSet.has(s.sourceId),
+              ),
+              refreshingIds: (Array.isArray(msg.refreshingIds) ? msg.refreshingIds : state.refreshingIds).filter(
+                (id) => enabledSet.has(id),
+              ),
             });
-            load(true).catch(() => {});
           }
         } catch {
           // Ignore malformed SSE event.
@@ -726,13 +763,14 @@ export function createQuotaClientStore(ctx, options = {}) {
       });
 
       es.onerror = () => {
+        needsResyncAfterReconnect = true;
         es.close();
         if (eventSource === es) eventSource = null;
         if (!disposed && !reconnectTimer) {
           reconnectTimer = setTimeout(() => {
             reconnectTimer = null;
             connectSse();
-          }, 5000);
+          }, sseReconnectDelayMs);
         }
       };
     } catch {

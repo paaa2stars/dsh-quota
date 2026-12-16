@@ -37,12 +37,14 @@ const PLACEMENT_OPTIONS = [
   { id: 'corner', label: '浮窗' },
 ];
 
-function useNowTick(intervalMs, React) {
+function useNowTick(intervalMs, React, active = true) {
   const [nowMs, setNowMs] = React.useState(() => Date.now());
   React.useEffect(() => {
+    if (!active) return undefined;
+    setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), intervalMs);
     return () => window.clearInterval(id);
-  }, [intervalMs]);
+  }, [intervalMs, active]);
   return nowMs;
 }
 
@@ -175,13 +177,14 @@ export function createCornerWidgetComponent(React, store) {
 
   return function CornerQuotaWidget() {
     const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-    const nowMs = useNowTick(30_000, React);
+    const placement = snap.config?.placement || 'corner';
+    const nowMs = useNowTick(30_000, React, placement === 'corner');
 
     React.useEffect(() => {
-      if (snap.status === 'idle') store.load(false).catch(() => {});
-    }, []);
+      if (placement === 'corner' && snap.status === 'idle') store.load(false).catch(() => {});
+    }, [placement]);
 
-    if ((snap.config?.placement || 'corner') !== 'corner') return null;
+    if (placement !== 'corner') return null;
 
     const collapsed = Boolean(snap.config?.cornerCollapsed);
     const displayMode = snap.config?.displayMode === 'used' ? 'used' : 'remaining';
@@ -306,14 +309,15 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
 
   return function SidebarQuotaWidget({ wide = true } = {}) {
     const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-    const nowMs = useNowTick(30_000, React);
+    const placement = snap.config?.placement || 'corner';
+    const nowMs = useNowTick(30_000, React, placement === 'sidebar');
     const [popoverOpen, setPopoverOpen] = React.useState(false);
     const triggerRef = React.useRef(null);
     const popoverRef = React.useRef(null);
 
     React.useEffect(() => {
-      if (snap.status === 'idle') store.load(false).catch(() => {});
-    }, []);
+      if (placement === 'sidebar' && snap.status === 'idle') store.load(false).catch(() => {});
+    }, [placement]);
 
     React.useEffect(() => {
       if (!popoverOpen) return undefined;
@@ -336,7 +340,7 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
       };
     }, [popoverOpen]);
 
-    if (snap.config?.placement !== 'sidebar') return null;
+    if (placement !== 'sidebar') return null;
 
     const collapsed = Boolean(snap.config?.sidebarCollapsed);
     const displayMode = snap.config?.displayMode === 'used' ? 'used' : 'remaining';
@@ -475,7 +479,7 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
             {
               type: 'button',
               className: 'dsh-q-icon-btn',
-              title: '刷新全部',
+              title: '刷新额度',
               disabled: anyRefreshing,
               onClick: (e) => {
                 e.stopPropagation();
@@ -519,7 +523,8 @@ export function createBottomBarComponent(React, ReactDOM, store) {
 
   return function BottomQuotaBar() {
     const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-    const nowMs = useNowTick(30_000, React);
+    const placement = snap.config?.placement || 'corner';
+    const nowMs = useNowTick(30_000, React, placement === 'bottom');
     const [selected, setSelected] = React.useState(null);
     const [menuOpen, setMenuOpen] = React.useState(false);
     const [scrollState, setScrollState] = React.useState({ left: false, right: false });
@@ -529,11 +534,13 @@ export function createBottomBarComponent(React, ReactDOM, store) {
     const barRef = React.useRef(null);
 
     React.useEffect(() => {
-      if (snap.status === 'idle') store.load(false).catch(() => {});
-    }, []);
+      if (placement === 'bottom' && snap.status === 'idle') store.load(false).catch(() => {});
+    }, [placement]);
 
-    const placement = snap.config?.placement || 'corner';
-    const { items, statusEntries, latestFetchedAt } = selectVisibleEntries(snap);
+    const { items, statusEntries, latestFetchedAt } =
+      placement === 'bottom'
+        ? selectVisibleEntries(snap)
+        : { items: [], statusEntries: [], latestFetchedAt: 0 };
 
     const updateScrollHints = React.useCallback(() => {
       const el = scrollerRef.current;
@@ -728,9 +735,9 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                 )
               : [
                   ...items.map((entry, idx) => {
-                    const chipTitle = entry.showBadge && entry.sourceBadge
-                      ? `${entry.displayName} · ${entry.sourceBadge}（点击查看详情）`
-                      : `${entry.displayName}（点击查看详情）`;
+                    const chipTitle = `${entry.displayName}${
+                      entry.showBadge && entry.sourceBadge ? ` · ${entry.sourceBadge}` : ''
+                    }（点击查看详情）${entry.isStale ? ' · 刷新失败，显示上次数据' : ''}`;
                     return h(
                       React.Fragment,
                       { key: entry.item.id },
@@ -746,6 +753,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                         },
                         entry.isRefreshing ? h('span', { className: 'dsh-q-dot-live' }) : null,
                         h('span', { className: 'dsh-q-chip-name' }, entry.displayShortName),
+                        entry.isStale ? h('span', { className: 'dsh-q-error-text' }, '刷新失败') : null,
                         ...(entry.item.windows || []).map((win) => {
                           const pct = displayPct(win, displayMode);
                           const level = healthLevelOfWindow(win);
@@ -841,7 +849,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
             {
               type: 'button',
               className: 'dsh-q-icon-btn',
-              title: '刷新全部',
+              title: '刷新额度',
               disabled: anyRefreshing,
               onClick: () => store.refresh(undefined, true).catch(() => {}),
             },

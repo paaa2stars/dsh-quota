@@ -6,7 +6,7 @@ export const PROVIDER_CATALOG = [
   {
     id: 'agy-link',
     label: 'Antigravity',
-    shortLabel: 'AGY',
+    shortLabel: 'Antigravity',
     kind: 'local-pool',
     credentialRefs: [],
     description: '自动读取 Antigravity 已登录账号（Gemini / Claude 5小时与周额度）',
@@ -157,7 +157,7 @@ export const PROVIDER_CATALOG = [
   {
     id: 'commandcode',
     label: 'CommandCode',
-    shortLabel: 'CmdCode',
+    shortLabel: 'CommandCode',
     kind: 'coding-plan',
     credentialRefs: ['COMMANDCODE_API_KEY'],
     pluginCredentialRef: 'DSH_QUOTA_COMMANDCODE_KEY',

@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
@@ -34,13 +43,14 @@ import {
   displayWindowLabel,
   formatResetLabel,
   healthLevelOfWindow,
+  mergeItemOrderPreservingMissing,
   mostUrgentWindowOf,
   openQuotaSettings,
   selectVisibleEntries,
   shortWindowTag,
   shouldShowSourceBadge,
 } from '../src/client/api.js';
-import { renderWindowChips } from '../src/client/rings.js';
+import { renderQuotaItemCard, renderWindowChips } from '../src/client/rings.js';
 import {
   createBottomBarComponent,
   createCornerWidgetComponent,
@@ -169,6 +179,43 @@ test('model-to-source mapper matches exact region-split providers and proxied ve
   assert.deepEqual(
     matchSourcesForModel({ provider: 'magpie', model: 'kimi/k3.1-pro' }, enabled).sort(),
     ['kimi', 'magpie'],
+  );
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'openrouter', model: 'deepseek/deepseek-v3' }, [...enabled, 'openrouter']),
+    ['openrouter'],
+  );
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'siliconflow', model: 'anthropic/claude-sonnet-4' }, [
+      ...enabled,
+      'siliconflow',
+    ]),
+    ['siliconflow'],
+  );
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'antigravity', model: 'openai/gpt-5-codex' }, [...enabled, 'codex']),
+    ['agy-link'],
+  );
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'openrouter', model: 'x' }, [...enabled, 'openrouter', 'deepseek']),
+    ['openrouter'],
+    'independent platform itself must still match',
+  );
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'siliconflow', model: 'x' }, [...enabled, 'siliconflow', 'anthropic']),
+    ['siliconflow'],
+  );
+  // Unknown/custom providers keep the model-name heuristic so undiscovered setups still auto-refresh
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'my-custom-gateway', model: 'deepseek/deepseek-v3' }, ['deepseek']),
+    ['deepseek'],
+  );
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'my-custom-gateway', model: 'anthropic/claude-sonnet-4' }, ['anthropic']),
+    ['anthropic'],
+  );
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'magpie', model: 'anthropic/claude-sonnet-4' }, enabled).sort(),
+    ['anthropic', 'magpie'],
   );
   assert.deepEqual(
     matchSourcesForModel({ provider: 'zai-coding-cn', model: 'glm-5.4' }, enabled),
@@ -377,6 +424,60 @@ test('provider response parsers normalize agy-link, magpie, and coding plans acc
   assert.equal(or[0].label, '积分');
 });
 
+test('provider errors say what went wrong instead of a bare "HTTP 200"', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-errmsg-'));
+  const prevEnvKey = process.env.DEEPSEEK_API_KEY;
+  const prevEnvAnthropic = process.env.ANTHROPIC_OAUTH_TOKEN;
+  const prevEnvClaude = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  delete process.env.DEEPSEEK_API_KEY;
+  delete process.env.ANTHROPIC_OAUTH_TOKEN;
+  delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  try {
+    const ctx = createMockHostCtx({
+      dshHome: dir,
+      credentials: { DSH_QUOTA_DEEPSEEK_KEY: 'sk-test', DSH_QUOTA_ANTHROPIC_TOKEN: 'tok-test' },
+    });
+
+    // 1. HTTP 200 with a body that yields no quota windows: must not surface as "HTTP 200"
+    const empty200 = await queryProvider(
+      ctx,
+      'deepseek',
+      {},
+      { fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ foo: 'bar' }) }) },
+    );
+    assert.equal(empty200.status, 'error');
+    assert.equal(empty200.message, '接口返回成功，但未识别到额度数据');
+    assert.equal(JSON.stringify(empty200).includes('HTTP 200'), false);
+
+    // 2. Auth failure on a subscription source explains the likely cause instead of a bare status code
+    const unauthorized = await queryProvider(
+      ctx,
+      'anthropic',
+      {},
+      { fetchImpl: async () => ({ ok: false, status: 401, text: async () => 'unauthorized' }) },
+    );
+    assert.equal(unauthorized.status, 'error');
+    assert.equal(unauthorized.message, 'Claude 登录已过期，请重新登录');
+
+    // 3. Ordinary HTTP failures keep the status code
+    const unavailable = await queryProvider(
+      ctx,
+      'deepseek',
+      {},
+      { fetchImpl: async () => ({ ok: false, status: 503, text: async () => 'unavailable' }) },
+    );
+    assert.equal(unavailable.message, 'HTTP 503');
+  } finally {
+    if (prevEnvKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = prevEnvKey;
+    if (prevEnvAnthropic === undefined) delete process.env.ANTHROPIC_OAUTH_TOKEN;
+    else process.env.ANTHROPIC_OAUTH_TOKEN = prevEnvAnthropic;
+    if (prevEnvClaude === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    else process.env.CLAUDE_CODE_OAUTH_TOKEN = prevEnvClaude;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('QuotaConfigStore automatically reads and migrates legacy model-quota.json', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-q-legacy-'));
   try {
@@ -408,6 +509,36 @@ test('QuotaConfigStore automatically reads and migrates legacy model-quota.json'
     assert.equal(existsSync(newPath), true);
     assert.equal(existsSync(legacyPath), true); // Legacy file preserved as backup
     assert.equal(JSON.parse(readFileSync(newPath, 'utf8')).placement, 'bottom');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('QuotaConfigStore backs up a corrupt quota.json before falling back to defaults', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-corrupt-'));
+  try {
+    const storages = join(dir, 'storages');
+    mkdirSync(storages, { recursive: true });
+    const path = join(storages, 'quota.json');
+    const broken = '{"version": 2, "initialized": true, "placement": "bottom", ';
+    writeFileSync(path, broken);
+
+    const store = new QuotaConfigStore(path);
+    const files = readdirSync(storages);
+    const backups = files.filter((f) => f.startsWith('quota.json.corrupt-'));
+    assert.equal(backups.length, 1, 'original broken file must be preserved once');
+    assert.equal(readFileSync(join(storages, backups[0]), 'utf8'), broken);
+    assert.equal(store.corruptBackupPath, join(storages, backups[0]));
+    assert.equal(store.getSnapshot().initialized, false);
+    assert.equal(store.getSnapshot().placement, 'corner');
+
+    // Defaults can still be persisted normally afterwards
+    await store.update((draft) => {
+      draft.initialized = true;
+      draft.placement = 'sidebar';
+    });
+    assert.equal(JSON.parse(readFileSync(path, 'utf8')).placement, 'sidebar');
+    assert.equal(readdirSync(storages).filter((f) => f.startsWith('quota.json.corrupt-')).length, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -663,6 +794,228 @@ test('HTTP API supports state, config, credential save (no secret leak), and ref
     });
     assert.equal(rEnable.status, 200);
     assert.equal(rEnable.json.sources.some((s) => s.sourceId === 'deepseek' && s.items.length > 0), true);
+
+    manager.dispose();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('QuotaManager keeps previous items as stale on refresh failure and drops them once unconfigured', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-stale-'));
+  // Keep the env fallback deterministic: this machine may have a real key exported.
+  const prevEnvKey = process.env.DEEPSEEK_API_KEY;
+  delete process.env.DEEPSEEK_API_KEY;
+  // Mocked fetches resolve within the same millisecond, so pin the clock to keep fetchedAt comparable.
+  const realNow = Date.now;
+  let fakeNow = 1_000_000;
+  Date.now = () => fakeNow;
+  try {
+    const ctx = createMockHostCtx({ dshHome: dir, credentials: { DSH_QUOTA_DEEPSEEK_KEY: 'sk-test' } });
+    const store = new QuotaConfigStore(join(dir, 'storages', 'quota.json'));
+    await store.update((draft) => {
+      draft.initialized = true;
+      draft.providers = { deepseek: { enabled: true } };
+    });
+
+    let mode = 'ok';
+    const fetchImpl = async () => {
+      if (mode === 'network-error') throw new Error('socket hang up');
+      if (mode === 'http-error') return { ok: false, status: 503, text: async () => 'unavailable' };
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ balance_infos: [{ currency: 'CNY', total_balance: '42.00' }] }),
+      };
+    };
+    const manager = new QuotaManager(ctx, store, { fetchImpl });
+
+    const okSnap = await manager.refreshOne('deepseek', { reason: 'manual' });
+    assert.equal(okSnap.status, 'ok');
+    assert.ok(okSnap.items.length > 0);
+    assert.equal('stale' in okSnap, false);
+    const firstFetchedAt = okSnap.fetchedAt;
+    assert.ok(firstFetchedAt > 0);
+
+    // Network error after a successful fetch: keep the previous items, mark stale, keep old fetchedAt
+    fakeNow += 60_000;
+    mode = 'network-error';
+    const netErr = await manager.refreshOne('deepseek', { reason: 'manual' });
+    assert.equal(netErr.status, 'error');
+    assert.equal(netErr.stale, true);
+    // net.js deliberately normalizes transport errors so raw socket details never reach the UI
+    assert.equal(netErr.message, '网络请求失败');
+    assert.equal(netErr.fetchedAt, firstFetchedAt);
+    assert.deepEqual(netErr.items, okSnap.items);
+
+    // HTTP error keeps working too
+    fakeNow += 60_000;
+    mode = 'http-error';
+    const httpErr = await manager.refreshOne('deepseek', { reason: 'manual' });
+    assert.equal(httpErr.status, 'error');
+    assert.equal(httpErr.stale, true);
+    assert.equal(httpErr.message, 'HTTP 503');
+    assert.equal(httpErr.fetchedAt, firstFetchedAt);
+    assert.deepEqual(httpErr.items, okSnap.items);
+
+    // State payload exposes stale items so the client can label them
+    const state = await manager.buildStatePayload();
+    assert.equal(state.sources[0].stale, true);
+    assert.equal(state.sources[0].status, 'error');
+
+    // A later success clears the stale flag and refreshes fetchedAt
+    fakeNow += 60_000;
+    mode = 'ok';
+    const recovered = await manager.refreshOne('deepseek', { reason: 'manual' });
+    assert.equal(recovered.status, 'ok');
+    assert.equal('stale' in recovered, false);
+    assert.ok(recovered.fetchedAt > firstFetchedAt);
+
+    // Removing the credential reports unconfigured, and must NOT keep the old items
+    ctx._credMap.delete('DSH_QUOTA_DEEPSEEK_KEY');
+    const unconfigured = await manager.refreshOne('deepseek', { reason: 'manual' });
+    assert.equal(unconfigured.status, 'unconfigured');
+    assert.deepEqual(unconfigured.items, []);
+    assert.equal('stale' in unconfigured, false);
+
+    manager.dispose();
+  } finally {
+    Date.now = realNow;
+    if (prevEnvKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = prevEnvKey;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('QuotaManager ignores late results and pending timers for sources disabled mid-flight', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-disabled-'));
+  try {
+    const ctx = createMockHostCtx({ dshHome: dir, credentials: { DSH_QUOTA_DEEPSEEK_KEY: 'sk-test' } });
+    const store = new QuotaConfigStore(join(dir, 'storages', 'quota.json'));
+    await store.update((draft) => {
+      draft.initialized = true;
+      draft.providers = { deepseek: { enabled: true }, kimi: { enabled: true } };
+    });
+
+    let releaseDeepseek;
+    const gate = new Promise((resolve) => {
+      releaseDeepseek = resolve;
+    });
+    const fetchImpl = async (url) => {
+      if (String(url).includes('api.deepseek.com')) {
+        await gate;
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ balance_infos: [{ currency: 'CNY', total_balance: '99.00' }] }),
+        };
+      }
+      throw new Error('no kimi credential');
+    };
+    const manager = new QuotaManager(ctx, store, { fetchImpl, turnSettleMs: 5, cooldownMs: 0 });
+    const events = [];
+    manager.subscribe((evt) => events.push(evt));
+
+    // Schedule a deferred turn-end refresh for kimi, then disable kimi before the timer fires
+    const fakeAgent = {
+      id: 'sess-1',
+      session: { requestHeader: () => ({ config: { provider: 'kimi-coding', model: 'k2' } }) },
+      model: { current: () => ({ provider: 'kimi-coding', model: 'k2' }) },
+    };
+    manager.handleTurnCompleted(fakeAgent);
+    assert.equal(manager.pendingTimers.has('kimi'), true);
+
+    // Start a deepseek refresh that will hang until released
+    const pending = manager.refreshOne('deepseek', { reason: 'manual' });
+    assert.equal(manager.refreshingIds.has('deepseek'), true);
+
+    const handler = createApiHandler(ctx, manager, store);
+    const rDisable = await invokeApi(handler, 'POST', '/config', {
+      providers: { deepseek: { enabled: false }, kimi: { enabled: false } },
+    });
+    assert.equal(rDisable.status, 200);
+    assert.deepEqual(rDisable.json.sources, []);
+    assert.equal(manager.pendingTimers.has('kimi'), false, 'disabled source timer must be cancelled');
+    assert.equal(manager.refreshingIds.has('deepseek'), false, 'disabled source must leave refreshing state');
+
+    // The late deepseek response must not resurrect the snapshot or broadcast an update for it
+    releaseDeepseek();
+    const late = await pending;
+    assert.equal(late, null);
+    assert.equal(manager.snapshots.has('deepseek'), false);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(events.some((e) => e.type === 'updated' && e.sourceId === 'deepseek'), false);
+    assert.equal(manager.snapshots.has('kimi'), false, 'cancelled timer must not refresh kimi');
+
+    manager.dispose();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('/refresh rejects unknown or disabled sourceIds and config does not reset the periodic timer unless the interval changes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-routes-'));
+  try {
+    const ctx = createMockHostCtx({ dshHome: dir, credentials: { DSH_QUOTA_DEEPSEEK_KEY: 'sk-test' } });
+    const store = new QuotaConfigStore(join(dir, 'storages', 'quota.json'));
+    await store.update((draft) => {
+      draft.initialized = true;
+      draft.providers = { deepseek: { enabled: true }, kimi: { enabled: false } };
+    });
+    const fetchedUrls = [];
+    const fetchImpl = async (url) => {
+      fetchedUrls.push(String(url));
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ balance_infos: [{ currency: 'CNY', total_balance: '42.00' }] }),
+      };
+    };
+    const manager = new QuotaManager(ctx, store, { fetchImpl });
+    const handler = createApiHandler(ctx, manager, store);
+
+    // Disabled and unknown ids are filtered out: no fetch, no snapshot, only enabled ids in state
+    const rBad = await invokeApi(handler, 'POST', '/refresh', { sourceIds: ['kimi', 'not-a-source', 7] });
+    assert.equal(rBad.status, 200);
+    assert.equal(fetchedUrls.length, 0);
+    // The still-enabled deepseek source only carries its not-yet-fetched placeholder
+    assert.deepEqual(
+      rBad.json.sources.map((s) => s.sourceId),
+      ['deepseek'],
+    );
+    assert.equal(rBad.json.sources[0].status, 'loading');
+    assert.equal(manager.snapshots.has('kimi'), false);
+    assert.equal(manager.snapshots.has('not-a-source'), false);
+
+    // Duplicates are collapsed into a single fetch
+    fetchedUrls.length = 0;
+    const rDup = await invokeApi(handler, 'POST', '/refresh', { sourceIds: ['deepseek', 'deepseek'] });
+    assert.equal(fetchedUrls.filter((u) => u.includes('api.deepseek.com')).length, 1);
+    assert.equal(rDup.json.sources[0].items[0].windows[0].text, '¥42.00');
+
+    // Only interval changes reset the periodic timer
+    let resets = 0;
+    const originalReset = manager.resetPeriodicTimer.bind(manager);
+    manager.resetPeriodicTimer = () => {
+      resets += 1;
+      originalReset();
+    };
+
+    const rPlacement = await invokeApi(handler, 'POST', '/config', { placement: 'sidebar' });
+    assert.equal(rPlacement.status, 200);
+    assert.equal(resets, 0, 'unrelated config change must not reset the periodic timer');
+    // Full state is embedded in the response, so the client need not re-fetch /state
+    assert.equal(rPlacement.json.config.placement, 'sidebar');
+    assert.ok(Array.isArray(rPlacement.json.sources));
+    assert.ok(Array.isArray(rPlacement.json.providers));
+    assert.ok(Array.isArray(rPlacement.json.refreshingIds));
+
+    const rInterval = await invokeApi(handler, 'POST', '/config', { refreshIntervalMinutes: 30 });
+    assert.equal(rInterval.status, 200);
+    assert.equal(resets, 1, 'interval change must reset the periodic timer');
+
+    const rSameInterval = await invokeApi(handler, 'POST', '/config', { refreshIntervalMinutes: 30 });
+    assert.equal(resets, 1, 'saving the same interval must not reset the periodic timer');
 
     manager.dispose();
   } finally {
@@ -1138,13 +1491,14 @@ test('settings page unifies copy, interval options, collapsible quota items, per
   assert.equal(leftButtons[0].props.title, '编辑别名');
   assert.deepEqual(
     rightButtons.map((b) => b.props.title),
-    ['刷新 智谱 GLM / Z.ai 额度', '上移', '下移'],
+    ['刷新数据源：Z.ai', '上移', '下移'],
   );
 
   // Trigger per-item refresh & move down across hidden item
   rightButtons[0].props.onClick();
   assert.deepEqual(refreshCalls, [{ ids: ['zai'], force: true }]);
   rightButtons[2].props.onClick();
+  // zai:default moves below magpie:zcode:default while hidden magpie:hidden:default keeps its slot
   assert.deepEqual(configUpdates, [{ itemOrder: ['magpie:hidden:default', 'magpie:zcode:default', 'zai:default'] }]);
 
   // 5. Expanded quota items (showAllItems = true) reveal HiddenCard
@@ -1790,4 +2144,207 @@ test('agy-link 401 client trigger carries unique id, is stripped from GET /state
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('client store dedupes concurrent load(), resyncs once after SSE reconnect, and applies config broadcasts without refetching', async () => {
+  const prevDoc = globalThis.document;
+  const prevFetch = globalThis.fetch;
+  const prevES = globalThis.EventSource;
+  const stateCalls = [];
+  const handlers = { ready: [], quota: [], errorSources: [] };
+  let stateVersion = 1;
+  const makeState = (version) => ({
+    ok: true,
+    config: {
+      version: 2,
+      initialized: true,
+      placement: version === 1 ? 'corner' : 'sidebar',
+      displayMode: 'remaining',
+      autoRefreshOnTurnEnd: true,
+      refreshIntervalMinutes: 15,
+      hiddenItemIds: [],
+      hiddenWindowKeys: [],
+      itemOrder: [],
+      itemAliases: {},
+      providers: { deepseek: { enabled: true } },
+    },
+    sources: [
+      {
+        sourceId: 'deepseek',
+        label: 'DeepSeek',
+        status: 'ok',
+        message: '',
+        fetchedAt: version,
+        items: [
+          {
+            id: 'deepseek:default',
+            groupLabel: 'DeepSeek',
+            shortLabel: 'DeepSeek',
+            windows: [{ id: 'balance', label: '余额', text: `¥${version}.00` }],
+          },
+        ],
+      },
+    ],
+    providers: [],
+    refreshingIds: [],
+  });
+
+  globalThis.document = { baseURI: 'http://127.0.0.1:3999/' };
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('dsh-quota/api/state')) {
+      stateCalls.push(String(url));
+      return { ok: true, status: 200, json: async () => makeState(stateVersion) };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  globalThis.EventSource = class MockEventSource {
+    constructor() {
+      this.closed = false;
+      this._onerror = null;
+    }
+    addEventListener(name, fn) {
+      if (name === 'ready') handlers.ready.push(fn);
+      if (name === 'quota') handlers.quota.push(fn);
+    }
+    set onerror(fn) {
+       this._onerror = fn;
+       handlers.errorSources.push(this);
+    }
+    get onerror() {
+       return this._onerror;
+    }
+    close() {
+      this.closed = true;
+    }
+  };
+
+  try {
+    const store = createQuotaClientStore(null, { sseReconnectDelayMs: 5 });
+
+    // 1. The first `ready` of a fresh connection must not trigger an extra /state fetch
+    assert.equal(handlers.ready.length, 1);
+    handlers.ready[0]();
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(stateCalls.length, 0, 'initial ready must not refetch');
+
+    // 2. Three widgets mounting at once share a single in-flight request
+    const loads = await Promise.all([store.load(true), store.load(true), store.load(false)]);
+    assert.ok(loads.every((s) => s === store.getSnapshot()));
+    assert.equal(stateCalls.length, 1, 'concurrent load() calls must issue one request');
+
+    // 3. A later load after the previous one settled does hit the network again
+    await store.load(true);
+    assert.equal(stateCalls.length, 2);
+
+    // 4. Connection drops -> reconnect -> ready: resync exactly once
+    const esCount = handlers.ready.length;
+    assert.equal(handlers.errorSources.length, 1);
+    handlers.errorSources[0].onerror();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(handlers.ready.length, esCount + 1, 'a new EventSource must be created after reconnect');
+    stateVersion = 2;
+    handlers.ready.at(-1)();
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(stateCalls.length, 3, 'reconnect must trigger exactly one resync');
+    assert.equal(store.getSnapshot().sources[0].fetchedAt, 2);
+
+    // 5. Config broadcast carries full state: applied directly, no extra /state
+    handlers.quota.at(-1)({
+      data: JSON.stringify({ type: 'config', ...makeState(3) }),
+    });
+    assert.equal(stateCalls.length, 3, 'config broadcast must not trigger a /state refetch');
+    assert.equal(store.getSnapshot().config.placement, 'sidebar');
+    assert.equal(store.getSnapshot().sources[0].fetchedAt, 3);
+
+    store.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.fetch = prevFetch;
+    globalThis.EventSource = prevES;
+  }
+});
+
+test('client keeps order entries for unloaded sources and surfaces stale items instead of hiding the error', () => {
+  // 1. Reordering preserves IDs whose source is temporarily unavailable
+  assert.deepEqual(
+    mergeItemOrderPreservingMissing(['a', 'missing', 'b', 'gone'], ['b', 'a', 'new']),
+    ['b', 'missing', 'a', 'gone', 'new'],
+  );
+  assert.deepEqual(mergeItemOrderPreservingMissing(undefined, ['a', 'b']), ['a', 'b']);
+  assert.deepEqual(mergeItemOrderPreservingMissing(['x', 'y'], []), ['x', 'y']);
+
+  // 2. A stale (failed-but-cached) source still renders its item entries, flagged for the UI
+  const staleItem = { id: 'deepseek:default', groupLabel: 'DeepSeek', shortLabel: 'DeepSeek', windows: [] };
+  const { items, statusEntries } = selectVisibleEntries({
+    config: {
+      hiddenItemIds: [],
+      hiddenWindowKeys: [],
+      itemOrder: [],
+      itemAliases: {},
+      providers: { deepseek: { enabled: true } },
+    },
+    sources: [
+      {
+        sourceId: 'deepseek',
+        label: 'DeepSeek',
+        status: 'error',
+        message: 'socket hang up',
+        stale: true,
+        fetchedAt: 1,
+        items: [staleItem],
+      },
+    ],
+    refreshingIds: [],
+  });
+  assert.equal(items.length, 1, 'stale items must stay visible');
+  assert.equal(items[0].isStale, true);
+  assert.equal(items[0].sourceMessage, 'socket hang up');
+  assert.equal(statusEntries.length, 0, 'stale source is rendered as an item, not a status-only chip');
+
+  // 3. A failed source with nothing cached still degrades to a status entry
+  const failed = selectVisibleEntries({
+    config: { hiddenItemIds: [], hiddenWindowKeys: [], itemOrder: [], itemAliases: {} },
+    sources: [
+      {
+        sourceId: 'deepseek',
+        label: 'DeepSeek',
+        status: 'error',
+        message: 'HTTP 503',
+        fetchedAt: 1,
+        items: [],
+      },
+    ],
+    refreshingIds: [],
+  });
+  assert.equal(failed.items.length, 0);
+  assert.equal(failed.statusEntries.length, 1);
+  assert.equal(failed.statusEntries[0].status, 'error');
+
+  // 4. Quota card exposes the stale error instead of silently showing old numbers as fresh
+  const fakeReact = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+  };
+  const textOf = (node) => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!node || typeof node !== 'object') return '';
+    return (node.children || []).map(textOf).join('');
+  };
+  const card = renderQuotaItemCard(fakeReact, {
+    entry: {
+      item: { ...staleItem, status: 'error' },
+      sourceId: 'deepseek',
+      sourceBadge: 'DeepSeek',
+      sourceLabel: 'DeepSeek',
+      showBadge: false,
+      displayName: 'DeepSeek',
+      isRefreshing: false,
+      isStale: true,
+      sourceMessage: 'socket hang up',
+    },
+    displayMode: 'remaining',
+    nowMs: Date.now(),
+  });
+  const cardText = textOf(card);
+  assert.ok(cardText.includes('刷新失败，显示上次数据'), cardText);
+  assert.ok(cardText.includes('socket hang up'), cardText);
 });

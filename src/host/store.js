@@ -5,7 +5,7 @@
  */
 
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
@@ -143,6 +143,7 @@ export class QuotaConfigStore {
         basename(filePath) === 'quota.json' ? join(dirname(filePath), 'model-quota.json') : null;
     }
     this.loadedFromLegacy = false;
+    this.corruptBackupPath = null;
     this.state = createDefaultConfig();
     this.writeChain = Promise.resolve();
     this.loadSync();
@@ -150,6 +151,7 @@ export class QuotaConfigStore {
 
   loadSync() {
     this.loadedFromLegacy = false;
+    this.corruptBackupPath = null;
     let sourcePath = null;
     if (existsSync(this.filePath)) {
       sourcePath = this.filePath;
@@ -164,7 +166,14 @@ export class QuotaConfigStore {
     try {
       const raw = readFileSync(sourcePath, 'utf8');
       this.state = normalizeConfig(JSON.parse(raw));
-    } catch {
+    } catch (err) {
+      const backupPath = `${sourcePath}.corrupt-${Date.now()}-${randomBytes(4).toString('hex')}`;
+      try {
+        copyFileSync(sourcePath, backupPath);
+      } catch (backupErr) {
+        throw new Error(`配置读取失败，且无法备份原文件: ${sourcePath}`, { cause: backupErr || err });
+      }
+      this.corruptBackupPath = backupPath;
       this.loadedFromLegacy = false;
       this.state = createDefaultConfig();
     }

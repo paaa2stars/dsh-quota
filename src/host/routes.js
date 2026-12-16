@@ -109,8 +109,9 @@ export function createApiHandler(ctx, manager, store) {
         const body = await readJsonBody(req);
         const toRefresh = [];
         const disabledIds = [];
+        const previousInterval = store.getSnapshot().refreshIntervalMinutes;
 
-        await store.update((draft) => {
+        const nextConfig = await store.update((draft) => {
           draft.initialized = true;
           if (typeof body.placement === 'string' && ['corner', 'sidebar', 'bottom', 'off'].includes(body.placement)) {
             draft.placement = body.placement;
@@ -178,15 +179,19 @@ export function createApiHandler(ctx, manager, store) {
         });
 
         for (const id of disabledIds) {
-          manager.snapshots.delete(id);
+          manager.invalidateSource(id);
         }
 
-        manager.resetPeriodicTimer();
+        if (nextConfig.refreshIntervalMinutes !== previousInterval) {
+          manager.resetPeriodicTimer();
+        } else {
+          manager.syncAgyPoolWatcher();
+        }
         if (toRefresh.length > 0) {
           // Wait briefly so fast sources return populated items immediately,
           // while slow sources finish in the background and push via SSE.
           const refreshJob = manager
-            .refreshEnabled({ sourceIds: toRefresh, force: true, reason: 'config' })
+            .refreshEnabled({ sourceIds: toRefresh, force: true, reason: 'config', includeState: false })
             .catch(() => {});
           let budgetTimer = null;
           await Promise.race([
@@ -199,7 +204,7 @@ export function createApiHandler(ctx, manager, store) {
           if (budgetTimer) clearTimeout(budgetTimer);
         }
         const state = await manager.buildStatePayload();
-        manager.broadcast({ type: 'config', config: state.config });
+        manager.broadcast({ type: 'config', ...state });
         return sendJson(res, 200, { ok: true, ...state });
       }
 
@@ -226,7 +231,7 @@ export function createApiHandler(ctx, manager, store) {
           }
         }
         const state = await manager.buildStatePayload();
-        manager.broadcast({ type: 'config', config: state.config });
+        manager.broadcast({ type: 'config', ...state });
         return sendJson(res, 200, { ok: true, ...state });
       }
 

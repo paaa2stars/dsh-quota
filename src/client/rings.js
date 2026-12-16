@@ -356,8 +356,11 @@ export function renderQuotaItemCard(React, { entry, displayMode, nowMs, compact,
   const h = React.createElement;
   const { item, sourceId, sourceBadge, sourceLabel, showBadge, displayName, isRefreshing } = entry;
   const titleText = displayName || item.groupLabel || item.shortLabel;
-  const hasError = item.status === 'error' || Boolean(item.message);
+  const hasError = item.status === 'error' || Boolean(item.message) || entry.isStale;
   const refreshTitle = `刷新数据源：${sourceBadge || sourceLabel || sourceId}`;
+  const errorText = entry.isStale
+    ? `刷新失败，显示上次数据：${entry.sourceMessage || '请稍后重试'}`
+    : item.message;
 
   return h(
     'div',
@@ -389,7 +392,7 @@ export function renderQuotaItemCard(React, { entry, displayMode, nowMs, compact,
           )
         : null,
     ),
-    item.message ? h('div', { className: 'dsh-q-error-text' }, item.message) : null,
+    errorText ? h('div', { className: 'dsh-q-error-text' }, errorText) : null,
     renderWindowChips(React, { windows: item.windows || [], displayMode, nowMs, compact }),
   );
 }
