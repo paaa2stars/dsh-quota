@@ -1,6 +1,12 @@
 # dsh-quota（模型额度）
 
-面向 **DeepSeek Harness (DSH >= 0.3.0-rc.1)** 的轻量原生「模型额度」插件，集中展示各数据源的订阅配额、积分与按量余额。
+面向 **DeepSeek Harness（DSH >= 0.3.0-rc.1）** 的原生「模型额度」插件，集中展示各数据源的订阅配额、积分与按量余额。
+
+**English:** Model quotas displays AI subscription quotas, credits, and account balances in a floating panel, sidebar, or bottom bar. It discovers credentials already configured in DSH or supported local CLI tools, refreshes quotas after each agent turn, and provides per-source controls under **Settings → 模型额度 (Model quotas)**. See [Data and privacy](#数据与隐私) for local file access and network behavior.
+
+- npm 包：`@paaa2stars/dsh-quota`
+- 许可证：[MIT](LICENSE)
+- 问题反馈：[GitHub Issues](https://github.com/paaa2stars/dsh-quota/issues)
 
 ## 核心特性
 
@@ -14,7 +20,19 @@
 - **多数据源开箱即用**：自动发现 Antigravity、Magpie 网关、DeepSeek 账号（DSH 原生登录态，支持总额 / 余额 / 赠金）、DeepSeek API、智谱 GLM（国内）/ Z.ai（海外）、Kimi Code、Moonshot 余额（国内 / 海外）、Claude Pro / Max、Codex / ChatGPT、MiniMax（国内 / 海外）、OpenRouter、SiliconFlow、CommandCode、Cline Pass、Ollama Cloud、OpenKodo，密钥安全存放在 DSH 凭据库中。
 - **无缝向后兼容**：从旧版 `dsh-model-quota` 升级时自动兼容旧配置文件（`~/.dsh/storages/model-quota.json`）与旧凭据前缀（`DSH_MODEL_QUOTA_*`）。
 
-## 一键安装
+## 安装
+
+### 从 npm 安装（推荐）
+
+在 DSH 插件管理器中搜索「模型额度」，或运行：
+
+```bash
+dsh plugin --profile desktop add @paaa2stars/dsh-quota
+```
+
+如果使用其他 profile，将 `desktop` 替换为对应名称。安装完成后，在底栏选项菜单或「设置 → 模型额度」中选择显示位置并配置数据源。
+
+### 从源码安装
 
 零外部依赖，无本机绝对路径，克隆后直接运行：
 
@@ -31,7 +49,55 @@ bash scripts/install.sh --dry-run
 
 安装完成后重启 DeepSeek Harness 即可生效。
 
+源码安装脚本会自动移除更名前的 `dsh-quota` 和更早的 `dsh-model-quota`，同时保留现有配置与凭据。
+
+## 数据源与凭据
+
+支持 Antigravity、Magpie 网关、DeepSeek 账号、DeepSeek API、智谱 GLM（国内）/ Z.ai（海外）、Kimi Code、Moonshot（国内 / 海外）、Claude Pro / Max、Codex / ChatGPT、MiniMax（国内 / 海外）、OpenRouter、SiliconFlow、CommandCode、Cline Pass、Ollama Cloud 和 OpenKodo。
+
+- 优先自动发现 DSH 凭据库、已有模型供应商配置、环境变量及支持的本机 CLI 登录态。
+- 在「设置 → 模型额度」中，可以为支持的数据源保存独立凭据；独立凭据写入 DSH 凭据库，而不是插件配置文件。
+- 界面只显示命中的凭据变量名或来源，不显示密钥值或脱敏密钥串。
+- 每个数据源都可以单独停用，也可以逐项选择额度窗口、别名、顺序和刷新间隔。
+
+## 数据与隐私
+
+### 本地读取
+
+仅在对应数据源可用或启用时，插件会读取以下配置或登录文件：
+
+| 文件或服务 | 用途 |
+| --- | --- |
+| DSH 凭据库与模型供应商配置 | 发现已有凭据引用、网关地址和 DeepSeek 登录态 |
+| `$DSH_HOME/agy-accounts/pool.json` | 读取 Antigravity 账号池的额度快照 |
+| `$DSH_HOME/plugins/dsh-magpie-connector/settings.json` | 发现 Magpie 网关地址与凭据变量名 |
+| `~/.claude/settings.json` | 发现匹配智谱 GLM 或 Z.ai 区域的 Claude 兼容配置 |
+| `~/.claude/.credentials.json` | 发现 Claude Pro / Max 登录态 |
+| `~/.codex/auth.json` | 发现 Codex / ChatGPT 登录态 |
+
+插件设置以原子写入保存在 `$DSH_HOME/storages/quota.json`，升级时会读取旧的 `model-quota.json`。配置文件中不写入原始 API Key、Token 或 Cookie。
+
+### 网络访问
+
+插件没有分析统计、广告或远程日志上报。网络请求仅用于查询已配置数据源的额度或余额：
+
+- DeepSeek：`api.deepseek.com`
+- 智谱 GLM / Z.ai：`open.bigmodel.cn`、`api.z.ai`
+- Kimi / Moonshot：`api.kimi.com`、`api.moonshot.cn`、`api.moonshot.ai`
+- Claude / Codex：`api.anthropic.com`、`chatgpt.com`
+- MiniMax：`www.minimaxi.com`、`www.minimax.cn`、`www.minimax.io`
+- 其他数据源：`openrouter.ai`、`api.siliconflow.cn`、`api.commandcode.ai`、`api.cline.bot`、`ollama.com`、`api.openkodo.dev`
+- Magpie 与 Antigravity：使用本机或用户配置中的对应网关地址
+
+凭据只发送给对应服务商或本地网关的额度接口，不会转发给无关第三方。停用插件会停止刷新并移除界面，但保留设置和凭据。
+
 ## 卸载
+
+```bash
+dsh plugin --profile desktop remove @paaa2stars/dsh-quota
+```
+
+源码安装也可以使用仓库脚本：
 
 ```bash
 bash scripts/uninstall.sh
@@ -39,10 +105,23 @@ bash scripts/uninstall.sh
 bash scripts/uninstall.sh --purge-config
 ```
 
+普通卸载保留 `$DSH_HOME/storages/quota.json` 和 DSH 凭据库中的独立凭据。`--purge-config` 只删除插件配置文件，不会删除其他数据源或 DSH 全局凭据。
+
 ## 开发与测试
+
+需要 Node.js >= 20，无第三方运行依赖：
 
 ```bash
 npm run build
 npm test
 npm run check
+npm pack --dry-run
 ```
+
+`npm run check` 会重新生成 `lib/`，执行语法检查和全部单元测试。发布资源包括中英文插件元数据、SVG 插件图标和 PNG 市场图标。
+
+## 文档
+
+- [更新日志](CHANGELOG.md)
+- [安全说明](SECURITY.md)
+- [发布与收录步骤](docs/PUBLISHING.md)

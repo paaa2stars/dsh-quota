@@ -1,0 +1,7 @@
+url: https://github.com/paaa2stars/dsh-quota
+name: paaa2stars/dsh-quota
+category: usage
+description:
+  en: 'Displays subscription quotas and account balances from multiple AI providers with automatic post-turn refresh.'
+  zh: '集中展示多个 AI 数据源的订阅额度与账户余额，并在会话结束后自动刷新。'
+icon: https://raw.githubusercontent.com/paaa2stars/dsh-quota/main/assets/icon-180.png

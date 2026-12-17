@@ -7,8 +7,9 @@
 # =============================================================================
 set -euo pipefail
 
-PKG_NAME="dsh-quota"
-LEGACY_PKG_NAME="dsh-model-quota"
+PKG_NAME="@paaa2stars/dsh-quota"
+PKG_SLUG="paaa2stars-dsh-quota"
+LEGACY_PKG_NAMES=("dsh-model-quota" "dsh-quota")
 DSH_HOME="${DSH_HOME:-${HOME:-${USERPROFILE:-}}/.dsh}"
 PROFILE_NAME=""
 PURGE_CONFIG=false
@@ -72,13 +73,29 @@ detect_dsh_cmd() {
 
 DSH_BIN="$(detect_dsh_cmd)"
 PROFILE_DIR="$DSH_HOME/profiles/$PROFILE_NAME"
+LOCAL_PLUGINS_DIR="$PROFILE_DIR/.local-plugins"
+
+legacy_package_is_local() {
+  local name="$1"
+  if [ -n "$(find "$LOCAL_PLUGINS_DIR" -maxdepth 1 \( -name "${name}.tgz" -o -name "${name}-*.tgz" \) -print -quit 2>/dev/null)" ]; then
+    return 0
+  fi
+  grep -Eq "\"${name}\"[[:space:]]*:[[:space:]]*\"file:\\.local-plugins/${name}[^\"]*\\.tgz\"" \
+    "$PROFILE_DIR/package.json" 2>/dev/null
+}
 
 say "从 profile '$PROFILE_NAME' 卸载 $PKG_NAME..."
 "$DSH_BIN" plugin --profile "$PROFILE_NAME" remove "$PKG_NAME" 2>/dev/null || true
-"$DSH_BIN" plugin --profile "$PROFILE_NAME" remove "$LEGACY_PKG_NAME" 2>/dev/null || true
+for LEGACY_PKG_NAME in "${LEGACY_PKG_NAMES[@]}"; do
+  if legacy_package_is_local "$LEGACY_PKG_NAME"; then
+    "$DSH_BIN" plugin --profile "$PROFILE_NAME" remove "$LEGACY_PKG_NAME" 2>/dev/null || true
+  fi
+done
 
-rm -f "$PROFILE_DIR/.local-plugins/$PKG_NAME.tgz" "$PROFILE_DIR/.local-plugins/$PKG_NAME"-*.tgz
-rm -f "$PROFILE_DIR/.local-plugins/$LEGACY_PKG_NAME.tgz" "$PROFILE_DIR/.local-plugins/$LEGACY_PKG_NAME"-*.tgz
+rm -f "$PROFILE_DIR/.local-plugins/$PKG_SLUG.tgz" "$PROFILE_DIR/.local-plugins/$PKG_SLUG"-*.tgz
+for LEGACY_PKG_NAME in "${LEGACY_PKG_NAMES[@]}"; do
+  rm -f "$PROFILE_DIR/.local-plugins/$LEGACY_PKG_NAME.tgz" "$PROFILE_DIR/.local-plugins/$LEGACY_PKG_NAME"-*.tgz
+done
 say "已清理本地打包文件"
 
 if [ "$PURGE_CONFIG" = true ]; then

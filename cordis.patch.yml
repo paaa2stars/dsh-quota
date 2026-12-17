@@ -2,5 +2,5 @@
 # Mounted automatically when installed into a DSH profile via `dsh plugin add`.
 - insert:
     - id: quota
-      name: dsh-quota
-      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name === 'dsh-quota' && e.options.id !== 'quota' && !e.disabled)"
+      name: '@paaa2stars/dsh-quota'
+      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name === '@paaa2stars/dsh-quota' && e.options.id !== 'quota' && !e.disabled)"

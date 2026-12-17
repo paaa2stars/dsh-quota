@@ -13,8 +13,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-PKG_NAME="dsh-quota"
-LEGACY_PKG_NAME="dsh-model-quota"
+PKG_SLUG="paaa2stars-dsh-quota"
+LEGACY_PKG_NAMES=("dsh-model-quota" "dsh-quota")
 
 DSH_HOME="${DSH_HOME:-${HOME:-${USERPROFILE:-}}/.dsh}"
 PROFILE_NAME=""
@@ -128,9 +128,9 @@ say "Profile : $PROFILE_NAME ($PROFILE_DIR)"
 
 if [ "$DRY_RUN" = true ]; then
   say "[dry-run] 1. $NODE_BIN \"$REPO_DIR/scripts/build.mjs\""
-  say "[dry-run] 2. 打包为 \"$LOCAL_PLUGINS_DIR/$PKG_NAME-<hash>.tgz\""
-  say "[dry-run] 3. 若存在旧包 $LEGACY_PKG_NAME 则自动卸载清理"
-  say "[dry-run] 4. \"$DSH_BIN\" plugin --profile \"$PROFILE_NAME\" add --offline \"file:$LOCAL_PLUGINS_REL/$PKG_NAME-<hash>.tgz\""
+  say "[dry-run] 2. 打包为 \"$LOCAL_PLUGINS_DIR/$PKG_SLUG-<hash>.tgz\""
+  say "[dry-run] 3. 若存在旧包 ${LEGACY_PKG_NAMES[*]} 则自动卸载清理"
+  say "[dry-run] 4. \"$DSH_BIN\" plugin --profile \"$PROFILE_NAME\" add --offline \"file:$LOCAL_PLUGINS_REL/$PKG_SLUG-<hash>.tgz\""
   exit 0
 fi
 
@@ -152,9 +152,10 @@ if command -v npm >/dev/null 2>&1; then
 else
   mkdir -p "$TMP_STAGE/package"
   cp -R "$REPO_DIR/package.json" "$REPO_DIR/cordis.patch.yml" "$REPO_DIR/lib" "$REPO_DIR/src" "$TMP_STAGE/package/"
+  cp -R "$REPO_DIR/locale" "$REPO_DIR/icon.svg" "$TMP_STAGE/package/"
   [ -f "$REPO_DIR/README.md" ] && cp "$REPO_DIR/README.md" "$TMP_STAGE/package/"
   [ -f "$REPO_DIR/LICENSE" ] && cp "$REPO_DIR/LICENSE" "$TMP_STAGE/package/"
-  STAGED_TGZ="$TMP_STAGE/$PKG_NAME.tgz"
+  STAGED_TGZ="$TMP_STAGE/$PKG_SLUG.tgz"
   tar -czf "$STAGED_TGZ" -C "$TMP_STAGE" package
 fi
 
@@ -166,18 +167,28 @@ for (const p of process.argv.slice(1)) h.update(fs.readFileSync(p));
 process.stdout.write(h.digest("hex").slice(0, 8));
 ' "$REPO_DIR/package.json" "$REPO_DIR/lib/index.js" "$REPO_DIR/lib/client.js")"
 
-TARBALL_REL="$LOCAL_PLUGINS_REL/$PKG_NAME-$CONTENT_HASH.tgz"
+TARBALL_REL="$LOCAL_PLUGINS_REL/$PKG_SLUG-$CONTENT_HASH.tgz"
 TARBALL_PATH="$PROFILE_DIR/$TARBALL_REL"
 
-# Clean up legacy dsh-model-quota package if previously installed in this profile
-if [ -n "$(find "$LOCAL_PLUGINS_DIR" -maxdepth 1 -name "${LEGACY_PKG_NAME}*.tgz" 2>/dev/null)" ] \
-   || grep -qs "\"$LEGACY_PKG_NAME\"" "$PROFILE_DIR/package.json" 2>/dev/null; then
-  say "检测到旧版插件 ${LEGACY_PKG_NAME}，正在自动迁移卸载（保留配置与凭据）..."
-  "$DSH_BIN" plugin --profile "$PROFILE_NAME" remove "$LEGACY_PKG_NAME" 2>/dev/null || true
-  rm -f "$LOCAL_PLUGINS_DIR/$LEGACY_PKG_NAME.tgz" "$LOCAL_PLUGINS_DIR/$LEGACY_PKG_NAME"-*.tgz
-fi
+legacy_package_is_local() {
+  local name="$1"
+  if [ -n "$(find "$LOCAL_PLUGINS_DIR" -maxdepth 1 \( -name "${name}.tgz" -o -name "${name}-*.tgz" \) -print -quit 2>/dev/null)" ]; then
+    return 0
+  fi
+  grep -Eq "\"${name}\"[[:space:]]*:[[:space:]]*\"file:\\.local-plugins/${name}[^\"]*\\.tgz\"" \
+    "$PROFILE_DIR/package.json" 2>/dev/null
+}
 
-rm -f "$LOCAL_PLUGINS_DIR/$PKG_NAME.tgz" "$LOCAL_PLUGINS_DIR/$PKG_NAME"-*.tgz
+# Clean up packages installed before the scoped npm rename.
+for LEGACY_PKG_NAME in "${LEGACY_PKG_NAMES[@]}"; do
+  if legacy_package_is_local "$LEGACY_PKG_NAME"; then
+    say "检测到旧版插件 ${LEGACY_PKG_NAME}，正在自动迁移卸载（保留配置与凭据）..."
+    "$DSH_BIN" plugin --profile "$PROFILE_NAME" remove "$LEGACY_PKG_NAME" 2>/dev/null || true
+    rm -f "$LOCAL_PLUGINS_DIR/$LEGACY_PKG_NAME.tgz" "$LOCAL_PLUGINS_DIR/$LEGACY_PKG_NAME"-*.tgz
+  fi
+done
+
+rm -f "$LOCAL_PLUGINS_DIR/$PKG_SLUG.tgz" "$LOCAL_PLUGINS_DIR/$PKG_SLUG"-*.tgz
 mv -f "$STAGED_TGZ" "$TARBALL_PATH"
 
 # Prefer --offline first since this plugin has zero external dependencies and avoids

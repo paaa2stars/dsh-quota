@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,6 +14,8 @@ import {
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 import { matchSourcesForModel } from '../src/shared/model-map.js';
@@ -1765,6 +1768,76 @@ test('built lib/index.js is a self-contained ESM bundle exporting the Cordis hos
   assert.equal(typeof hostMod.default?.apply, 'function');
 });
 
+test('package metadata is ready for npm and DSH plugin manager display', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.name, '@paaa2stars/dsh-quota');
+  assert.equal(pkg.repository.url, 'git+https://github.com/paaa2stars/dsh-quota.git');
+  assert.equal(pkg.publishConfig.access, 'public');
+  assert.equal(pkg.exports['./icon'], './icon.svg');
+  assert.equal(pkg.exports['./locale/*.json'], './locale/*.json');
+  assert.ok(pkg.files.includes('icon.svg'));
+  assert.ok(pkg.files.includes('locale/'));
+
+  const en = JSON.parse(readFileSync(new URL('../locale/en.json', import.meta.url), 'utf8'));
+  const zh = JSON.parse(readFileSync(new URL('../locale/zh.json', import.meta.url), 'utf8'));
+  assert.equal(en.meta.title, 'Model quotas');
+  assert.equal(zh.meta.title, '模型额度');
+  assert.ok(en.meta.description.length > 80);
+  assert.ok(zh.meta.description.length > 80);
+
+  const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8');
+  assert.ok(patch.includes("name: '@paaa2stars/dsh-quota'"));
+  const icon = readFileSync(new URL('../icon.svg', import.meta.url), 'utf8');
+  assert.ok(icon.includes('width="36" height="36" viewBox="0 0 36 36"'));
+});
+
+test('uninstaller only removes legacy packages installed from local tarballs', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-uninstall-'));
+  try {
+    const profileDir = join(dir, 'profiles', 'desktop');
+    const localPluginsDir = join(profileDir, '.local-plugins');
+    mkdirSync(localPluginsDir, { recursive: true });
+    const profileManifest = join(profileDir, 'package.json');
+    const logPath = join(dir, 'dsh-calls.log');
+    const fakeDsh = join(dir, 'fake-dsh.sh');
+    writeFileSync(fakeDsh, '#!/usr/bin/env bash\nprintf \'%s\\n\' "$*" >> "$DSH_TEST_LOG"\n');
+    chmodSync(fakeDsh, 0o755);
+    writeFileSync(profileManifest, JSON.stringify({ dependencies: { 'dsh-quota': '0.16.2' } }));
+
+    const script = fileURLToPath(new URL('../scripts/uninstall.sh', import.meta.url));
+    const runUninstall = () => spawnSync('bash', [script, '--profile', 'desktop'], {
+      encoding: 'utf8',
+      env: { ...process.env, DSH_HOME: dir, DSH_CMD: fakeDsh, DSH_TEST_LOG: logPath },
+    });
+
+    const registryResult = runUninstall();
+    assert.equal(registryResult.status, 0, registryResult.stderr);
+    assert.equal(
+      readFileSync(logPath, 'utf8').trim(),
+      'plugin --profile desktop remove @paaa2stars/dsh-quota',
+      'an unrelated npm package named dsh-quota must not be removed',
+    );
+
+    writeFileSync(logPath, '');
+    writeFileSync(profileManifest, JSON.stringify({
+      dependencies: { 'dsh-quota': 'file:.local-plugins/dsh-quota-deadbeef.tgz' },
+    }));
+    writeFileSync(join(localPluginsDir, 'dsh-quota-deadbeef.tgz'), 'test fixture');
+    const localResult = runUninstall();
+    assert.equal(localResult.status, 0, localResult.stderr);
+    assert.deepEqual(
+      readFileSync(logPath, 'utf8').trim().split('\n'),
+      [
+        'plugin --profile desktop remove @paaa2stars/dsh-quota',
+        'plugin --profile desktop remove dsh-quota',
+      ],
+      'the pre-rename local installation should still be migrated',
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('built lib/client.js loads via window.__ModuleLoader__ and mounts all dsh-quota slots', () => {
   const code = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8');
   let registered = null;
@@ -1787,7 +1860,7 @@ test('built lib/client.js loads via window.__ModuleLoader__ and mounts all dsh-q
   };
   vm.runInNewContext(code, sandbox);
   assert.ok(registered);
-  assert.equal(registered.id, 'dsh-quota');
+  assert.equal(registered.id, '@paaa2stars/dsh-quota');
 
   const plugin = registered.factory((id) => {
     if (id === 'react') return { createElement: () => null, Fragment: Symbol('Fragment') };

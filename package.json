@@ -1,15 +1,29 @@
 {
-  "name": "dsh-quota",
+  "name": "@paaa2stars/dsh-quota",
   "version": "0.4.0",
   "description": "Clean, native always-visible subscription & balance quota monitor for DeepSeek Harness with automatic post-turn refresh.",
   "type": "module",
   "license": "MIT",
+  "author": "paaa2stars",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/paaa2stars/dsh-quota.git"
+  },
+  "homepage": "https://github.com/paaa2stars/dsh-quota#readme",
+  "bugs": {
+    "url": "https://github.com/paaa2stars/dsh-quota/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "lib/index.js",
   "exports": {
     ".": {
       "default": "./lib/index.js"
     },
     "./client": "./lib/client.js",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
   "files": [
@@ -17,6 +31,8 @@
     "lib/",
     "src/shared/",
     "src/host/",
+    "locale/",
+    "icon.svg",
     "README.md",
     "LICENSE"
   ],
