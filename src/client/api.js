@@ -382,6 +382,7 @@ export function createQuotaClientStore(ctx, options = {}) {
       cornerCollapsed: false,
       sidebarCollapsed: false,
       displayMode: 'remaining',
+      showRatio: false,
       autoRefreshOnTurnEnd: true,
       refreshIntervalMinutes: 15,
       hiddenItemIds: [],

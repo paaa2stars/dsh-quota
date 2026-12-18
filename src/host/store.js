@@ -59,6 +59,7 @@ export function createDefaultConfig() {
     cornerCollapsed: false,
     sidebarCollapsed: false,
     displayMode: 'remaining', // 'remaining' | 'used'
+    showRatio: false, // always show "used / limit" (or balance) text next to the countdown
     autoRefreshOnTurnEnd: true,
     refreshIntervalMinutes: 15, // 0 = manual + turn-end only
     hiddenItemIds: [],
@@ -84,6 +85,7 @@ export function normalizeConfig(raw) {
   base.cornerCollapsed = Boolean(raw.cornerCollapsed);
   base.sidebarCollapsed = Boolean(raw.sidebarCollapsed);
   base.displayMode = raw.displayMode === 'used' ? 'used' : 'remaining';
+  base.showRatio = raw.showRatio === true;
   base.autoRefreshOnTurnEnd = raw.autoRefreshOnTurnEnd !== false;
   const interval = Number(raw.refreshIntervalMinutes);
   base.refreshIntervalMinutes =

@@ -53,7 +53,7 @@ import {
   shortWindowTag,
   shouldShowSourceBadge,
 } from '../src/client/api.js';
-import { renderQuotaItemCard, renderWindowChips } from '../src/client/rings.js';
+import { renderQuotaItemCard, renderWindowChips, windowSubText } from '../src/client/rings.js';
 import {
   createBottomBarComponent,
   createCornerWidgetComponent,
@@ -64,6 +64,25 @@ import {
   INTERVAL_OPTIONS,
   normalizeIntervalOption,
 } from '../src/client/settings-panel.js';
+
+/** Minimal React stand-in: renders synchronously; `useState` slots are seeded left-to-right by `stateOverrides`. */
+function makeMockReact(stateOverrides = []) {
+  let stateIdx = 0;
+  return {
+    Fragment: Symbol('Fragment'),
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+    useSyncExternalStore: (_, getSnap) => getSnap(),
+    useState: (init) => {
+      const idx = stateIdx++;
+      const val = idx in stateOverrides ? stateOverrides[idx] : typeof init === 'function' ? init() : init;
+      return [val, () => {}];
+    },
+    useEffect: () => {},
+    useLayoutEffect: () => {},
+    useCallback: (fn) => fn,
+    useRef: (v) => ({ current: v }),
+  };
+}
 
 function createMockHostCtx({
   dshHome,
@@ -758,6 +777,7 @@ test('HTTP API supports state, config, credential save (no secret leak), and ref
     const rCfg = await invokeApi(handler, 'POST', '/config', {
       placement: 'sidebar',
       displayMode: 'used',
+      showRatio: true,
       refreshIntervalMinutes: 30,
       hiddenItemIds: ['magpie:deepseek:default'],
       hiddenWindowKeys: ['agy-link:acc_1:google::7d'],
@@ -767,6 +787,7 @@ test('HTTP API supports state, config, credential save (no secret leak), and ref
     assert.equal(rCfg.status, 200);
     assert.equal(rCfg.json.config.placement, 'sidebar');
     assert.equal(rCfg.json.config.displayMode, 'used');
+    assert.equal(rCfg.json.config.showRatio, true);
     assert.equal(rCfg.json.config.refreshIntervalMinutes, 30);
     assert.deepEqual(rCfg.json.config.hiddenItemIds, ['magpie:deepseek:default']);
     assert.deepEqual(rCfg.json.config.hiddenWindowKeys, ['agy-link:acc_1:google::7d']);
@@ -1116,23 +1137,6 @@ test('client helpers: displayShortName, badge deduplication, urgent window selec
     }
     return null;
   };
-  const makeMockReact = (stateOverrides = []) => {
-    let stateIdx = 0;
-    return {
-      Fragment: Symbol('Fragment'),
-      createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
-      useSyncExternalStore: (_, getSnap) => getSnap(),
-      useState: (init) => {
-        const idx = stateIdx++;
-        const val = idx in stateOverrides ? stateOverrides[idx] : typeof init === 'function' ? init() : init;
-        return [val, () => {}];
-      },
-      useEffect: () => {},
-      useLayoutEffect: () => {},
-      useCallback: (fn) => fn,
-      useRef: (v) => ({ current: v }),
-    };
-  };
   const mockReactDOM = { createPortal: (node) => node };
   const prevDoc = globalThis.document;
   globalThis.document = { body: {} };
@@ -1244,6 +1248,126 @@ test('client displayPct & 3-tier healthLevelOfWindow derive ring percentage from
   assert.equal(healthLevelOfWindow(balanceWin), 'neutral');
 });
 
+test('showRatio switch: ratio/balance text is always shown (countdown appended) instead of being an either/or fallback', () => {
+  const nowMs = Date.parse('2026-12-18T02:00:00Z');
+  const in3h20m = new Date(nowMs + 3 * 3600_000 + 20 * 60_000).toISOString();
+
+  // ZCode 5h after a reset: "0 / 12000" with no countdown
+  const resetWin = { id: '5-hours', label: '5 hours', text: '0 / 12000', resetsAt: '' };
+  // Same window mid-window: ratio + countdown
+  const midWin = { id: '5-hours', label: '5 hours', text: '406 / 12000', resetsAt: in3h20m };
+  // Window whose provider only reports a percentage (no ratio text at all)
+  const pctOnlyWin = { id: '7d', label: '周额度', usedPercent: 10, resetsAt: in3h20m };
+  // Text-only balance window (no countdown ever)
+  const balanceWin = { id: 'balance', label: '余额', text: '¥18.50', resetsAt: '' };
+
+  // OFF (default) — unchanged behaviour: countdown wins, ratio text only when there is no countdown
+  assert.equal(windowSubText(resetWin, nowMs, false), '0 / 12000');
+  assert.equal(windowSubText(midWin, nowMs, false), '3h20m 后重置');
+  assert.equal(windowSubText(pctOnlyWin, nowMs, false), '3h20m 后重置');
+  assert.equal(windowSubText(balanceWin, nowMs, false), '¥18.50');
+
+  // ON — ratio/balance always shown, countdown appended side by side
+  assert.equal(windowSubText(resetWin, nowMs, true), '0 / 12000');
+  assert.equal(windowSubText(midWin, nowMs, true), '406 / 12000 · 3h20m 后重置');
+  assert.equal(windowSubText(pctOnlyWin, nowMs, true), '3h20m 后重置'); // nothing to add, no stray separator
+  assert.equal(windowSubText(balanceWin, nowMs, true), '¥18.50');
+});
+
+test('showRatio switch reaches every placement: card chips and the bottom bar both render ratio text', () => {
+  const nowMs = Date.parse('2026-12-18T02:00:00Z');
+  const in3h20m = new Date(nowMs + 3 * 3600_000 + 20 * 60_000).toISOString();
+  const windows = [
+    { id: '5-hours', label: '5 hours', usedPercent: 3.4, remainingPercent: 96.6, text: '406 / 12000', resetsAt: in3h20m },
+    { id: 'balance', label: '余额', text: '¥18.50', resetsAt: '' },
+  ];
+  const fakeReact = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+  };
+  const collect = (node, cls, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (node.props?.className === cls) out.push((node.children || []).join(''));
+    for (const child of node.children || []) collect(child, cls, out);
+    return out;
+  };
+
+  // Card chips (corner / sidebar / bottom-bar popover / settings preview all share renderWindowChips)
+  const offTree = renderWindowChips(fakeReact, { windows, displayMode: 'remaining', nowMs, compact: false });
+  assert.deepEqual(collect(offTree, 'dsh-q-win-line2'), ['3h20m 后重置']);
+  assert.deepEqual(collect(offTree, 'dsh-q-win-val'), ['¥18.50']);
+  const onTree = renderWindowChips(fakeReact, {
+    windows,
+    displayMode: 'remaining',
+    showRatio: true,
+    nowMs,
+    compact: false,
+  });
+  assert.deepEqual(collect(onTree, 'dsh-q-win-line2'), ['406 / 12000 · 3h20m 后重置']);
+  assert.deepEqual(collect(onTree, 'dsh-q-win-val'), ['¥18.50']); // text-only balance windows are unaffected
+
+  // Bottom bar chip: previously never showed ratio text for percentage windows
+  const item = { id: 'magpie:zcode:default', groupLabel: 'ZCode', shortLabel: 'ZCode', status: 'ok', windows };
+  const renderBar = (showRatio) => {
+    const store = {
+      subscribe: () => () => {},
+      getSnapshot: () => ({
+        status: 'ready',
+        config: { placement: 'bottom', displayMode: 'remaining', showRatio },
+        sources: [
+          {
+            sourceId: 'magpie',
+            label: 'Magpie 网关',
+            status: 'ok',
+            fetchedAt: nowMs,
+            items: [item],
+          },
+        ],
+        refreshingIds: [],
+      }),
+      load: async () => {},
+      refresh: async () => {},
+      updateConfig: async () => {},
+      openSettings: () => {},
+    };
+    const Bar = createBottomBarComponent(makeMockReact([nowMs, null, false]), { createPortal: (n) => n }, store);
+    return Bar();
+  };
+  assert.deepEqual(collect(renderBar(false), 'dsh-q-chip-win-reset'), ['3h20m 后重置']);
+  assert.deepEqual(collect(renderBar(true), 'dsh-q-chip-win-reset'), ['406 / 12000 · 3h20m 后重置']);
+
+  // Text-only (balance) windows in the bar must never show their value twice when the switch is on.
+  const barOn = renderBar(true);
+  const textChipValues = collect(barOn, 'dsh-q-chip-val');
+  assert.deepEqual(textChipValues, ['¥18.50']);
+  const barText = JSON.stringify(barOn);
+  assert.equal(barText.split('¥18.50').length - 1, 1);
+
+  // A text window WITH a countdown keeps its countdown regardless of the switch.
+  const textWinWithReset = [
+    { id: 'credits', label: '积分', text: '$9.50 / $10.00', resetsAt: in3h20m },
+  ];
+  const itemText = { id: 'openrouter:default', groupLabel: 'OpenRouter', shortLabel: 'OpenRouter', status: 'ok', windows: textWinWithReset };
+  const renderTextBar = (showRatio) => {
+    const store = {
+      subscribe: () => () => {},
+      getSnapshot: () => ({
+        status: 'ready',
+        config: { placement: 'bottom', displayMode: 'remaining', showRatio },
+        sources: [{ sourceId: 'openrouter', label: 'OpenRouter', status: 'ok', fetchedAt: nowMs, items: [itemText] }],
+        refreshingIds: [],
+      }),
+      load: async () => {},
+      refresh: async () => {},
+      updateConfig: async () => {},
+      openSettings: () => {},
+    };
+    const Bar = createBottomBarComponent(makeMockReact([nowMs, null, false]), { createPortal: (n) => n }, store);
+    return Bar();
+  };
+  assert.deepEqual(collect(renderTextBar(false), 'dsh-q-chip-win-reset'), ['3h20m 后重置']);
+  assert.deepEqual(collect(renderTextBar(true), 'dsh-q-chip-win-reset'), ['3h20m 后重置']);
+});
+
 test('QuotaManager periodic refresh skips sources whose items or windows are all unchecked', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-q-periodic-'));
   try {
@@ -1320,21 +1444,6 @@ test('settings page unifies copy, interval options, collapsible quota items, per
   assert.equal(normalizeIntervalOption(60), '60');
   assert.equal(normalizeIntervalOption(360), '360');
   assert.equal(normalizeIntervalOption(1440), '1440');
-
-  const makeMockReact = (stateOverrides = []) => {
-    let stateIdx = 0;
-    return {
-      Fragment: Symbol('Fragment'),
-      createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
-      useSyncExternalStore: (_, getSnap) => getSnap(),
-      useState: (init) => {
-        const idx = stateIdx++;
-        const val = idx in stateOverrides ? stateOverrides[idx] : typeof init === 'function' ? init() : init;
-        return [val, () => {}];
-      },
-      useEffect: () => {},
-    };
-  };
 
   const walk = (node, visitor) => {
     if (!node || typeof node !== 'object') return;

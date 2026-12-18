@@ -85,6 +85,7 @@ export function createSettingsPanelComponent(React, store) {
     const providers = snap.providers || [];
     const enabledCount = providers.filter((p) => p.enabled).length;
     const displayMode = cfg.displayMode === 'used' ? 'used' : 'remaining';
+    const showRatio = cfg.showRatio === true;
     const anyRefreshing = (snap.refreshingIds || []).length > 0;
 
     // Sort providers: enabled first, then credential configured, then unconfigured (preserving catalog order)
@@ -294,6 +295,27 @@ export function createSettingsPanelComponent(React, store) {
               h('option', { value: 'remaining' }, '剩余'),
               h('option', { value: 'used' }, '已用'),
             ),
+          ),
+
+          h(
+            'div',
+            { className: 'dsh-q-setting-row' },
+            h(
+              'div',
+              { className: 'dsh-q-row-meta' },
+              h('div', { className: 'dsh-q-row-title' }, '显示比例数值'),
+              h(
+                'div',
+                { className: 'dsh-q-row-desc' },
+                '在圆环下方常驻显示具体用量（如 0 / 12000），有重置时间时一并显示',
+              ),
+            ),
+            h(PillSwitch, {
+              checked: showRatio,
+              disabled: snap.saving,
+              ariaLabel: '显示比例数值',
+              onChange: (checked) => store.updateConfig({ showRatio: checked }).catch(() => {}),
+            }),
           ),
 
           h(
@@ -556,6 +578,7 @@ export function createSettingsPanelComponent(React, store) {
                           renderWindowChips(React, {
                             windows,
                             displayMode,
+                            showRatio,
                             nowMs,
                             compact: true,
                             selectable: {

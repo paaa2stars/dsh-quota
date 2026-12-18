@@ -13,8 +13,8 @@
 import {
   displayPct,
   displayWindowLabel,
-  formatRelativeTime,
   formatResetLabel,
+  formatRelativeTime,
   healthLevelOfWindow,
   mostUrgentWindowOf,
   selectVisibleEntries,
@@ -29,6 +29,7 @@ import {
   RefreshIcon,
   renderQuotaItemCard,
   RingGauge,
+  windowSubText,
 } from './rings.js';
 
 const PLACEMENT_OPTIONS = [
@@ -144,7 +145,10 @@ function renderStatusCard(React, st, { compact, store }) {
   );
 }
 
-function renderOverviewBody(React, { items, statusEntries, displayMode, nowMs, compact, store }) {
+function renderOverviewBody(
+  React,
+  { items, statusEntries, displayMode, showRatio, nowMs, compact, store },
+) {
   const h = React.createElement;
   if (items.length === 0 && statusEntries.length === 0) {
     return h(
@@ -160,6 +164,7 @@ function renderOverviewBody(React, { items, statusEntries, displayMode, nowMs, c
       renderQuotaItemCard(React, {
         entry,
         displayMode,
+        showRatio,
         nowMs,
         compact,
         onRefreshSource: (sid) => store.refresh([sid], true).catch(() => {}),
@@ -188,6 +193,7 @@ export function createCornerWidgetComponent(React, store) {
 
     const collapsed = Boolean(snap.config?.cornerCollapsed);
     const displayMode = snap.config?.displayMode === 'used' ? 'used' : 'remaining';
+    const showRatio = snap.config?.showRatio === true;
     const anyRefreshing = (snap.refreshingIds || []).length > 0;
     const { items, statusEntries, latestFetchedAt } = selectVisibleEntries(snap);
 
@@ -288,7 +294,10 @@ export function createCornerWidgetComponent(React, store) {
         h(
           'div',
           { className: 'dsh-q-card-scroll' },
-          renderOverviewBody(React, { items, statusEntries, displayMode, nowMs, compact: false, store }),
+          renderOverviewBody(
+            React,
+            { items, statusEntries, displayMode, showRatio, nowMs, compact: false, store },
+          ),
         ),
         h(
           'div',
@@ -344,6 +353,7 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
 
     const collapsed = Boolean(snap.config?.sidebarCollapsed);
     const displayMode = snap.config?.displayMode === 'used' ? 'used' : 'remaining';
+    const showRatio = snap.config?.showRatio === true;
     const anyRefreshing = (snap.refreshingIds || []).length > 0;
     const { items, statusEntries, latestFetchedAt } = selectVisibleEntries(snap);
 
@@ -425,7 +435,10 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
                 h(
                   'div',
                   { className: 'dsh-q-card-scroll' },
-                  renderOverviewBody(React, { items, statusEntries, displayMode, nowMs, compact: true, store }),
+                  renderOverviewBody(
+                    React,
+                    { items, statusEntries, displayMode, showRatio, nowMs, compact: true, store },
+                  ),
                 ),
                 h(
                   'div',
@@ -498,7 +511,10 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
             h(
               'div',
               { className: 'dsh-q-sb-body' },
-              renderOverviewBody(React, { items, statusEntries, displayMode, nowMs, compact: true, store }),
+              renderOverviewBody(
+                React,
+                { items, statusEntries, displayMode, showRatio, nowMs, compact: true, store },
+              ),
             ),
             h(
               'div',
@@ -609,6 +625,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
     if (placement !== 'bottom') return null;
 
     const displayMode = snap.config?.displayMode === 'used' ? 'used' : 'remaining';
+    const showRatio = snap.config?.showRatio === true;
     const anyRefreshing = (snap.refreshingIds || []).length > 0;
 
     function handleWheel(e) {
@@ -653,6 +670,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
         cardNode = renderQuotaItemCard(React, {
           entry: matchedItem,
           displayMode,
+          showRatio,
           nowMs,
           compact: false,
           onRefreshSource: (sid) => store.refresh([sid], true).catch(() => {}),
@@ -758,6 +776,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                           const pct = displayPct(win, displayMode);
                           const level = healthLevelOfWindow(win);
                           const tag = shortWindowTag(win);
+                          const subText = windowSubText(win, nowMs, showRatio);
                           const resetLabel = formatResetLabel(win.resetsAt, nowMs);
                           if (pct === null) {
                             const showTextTag =
@@ -771,6 +790,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                                 { className: 'dsh-q-chip-win-meta' },
                                 showTextTag ? h('span', { className: 'dsh-q-chip-win-tag' }, tag) : null,
                                 h('span', { className: 'dsh-q-chip-val' }, win.text || '—'),
+                                // Text windows always show their value above, so only the countdown goes here.
                                 resetLabel
                                   ? h('span', { className: 'dsh-q-chip-win-reset' }, resetLabel)
                                   : null,
@@ -791,8 +811,8 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                               'span',
                               { className: 'dsh-q-chip-win-meta' },
                               h('span', { className: 'dsh-q-chip-win-tag' }, tag),
-                              resetLabel
-                                ? h('span', { className: 'dsh-q-chip-win-reset' }, resetLabel)
+                              subText
+                                ? h('span', { className: 'dsh-q-chip-win-reset' }, subText)
                                 : null,
                             ),
                           );

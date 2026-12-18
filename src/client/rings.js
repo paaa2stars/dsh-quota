@@ -258,12 +258,24 @@ export function RingGauge(React, { percent, level, size = 28, strokeWidth = 2.6,
 }
 
 /**
+ * Second-line text under a window's label.
+ *   - `showRatio` on  : "0 / 12000 · 3h20m 后重置" (ratio/balance always shown, countdown appended when present)
+ *   - `showRatio` off : countdown when present, otherwise ratio/balance text
+ */
+export function windowSubText(win, nowMs, showRatio) {
+  const resetLabel = formatResetLabel(win?.resetsAt, nowMs);
+  const ratio = String(win?.text || '').trim();
+  if (showRatio) return [ratio, resetLabel].filter(Boolean).join(' · ');
+  return resetLabel || ratio;
+}
+
+/**
  * Render the row of window chips (each with centered-number SVG ring + window tag + reset countdown).
  * Reused in quota cards AND inside the Settings page live 1-to-1 selectable preview.
  */
 export function renderWindowChips(
   React,
-  { windows, displayMode, nowMs, compact, selectable = null },
+  { windows, displayMode, showRatio = false, nowMs, compact, selectable = null },
 ) {
   const h = React.createElement;
   return h(
@@ -274,6 +286,7 @@ export function renderWindowChips(
       const level = healthLevelOfWindow(win);
       const fullLabel = displayWindowLabel(win);
       const resetLabel = formatResetLabel(win.resetsAt, nowMs);
+      const subText = windowSubText(win, nowMs, showRatio);
       const tooltip = [
         fullLabel,
         pct !== null ? `${pct}%` : '',
@@ -322,9 +335,6 @@ export function renderWindowChips(
         );
       }
 
-      // Always prioritize reset countdown over auxiliary display text.
-      const subText = resetLabel || win.text || '';
-
       return h(
         Tag,
         chipProps,
@@ -352,7 +362,10 @@ export function renderWindowChips(
  *   - Header shows item name (or user alias) + conditional source badge + hover-revealed refresh icon.
  *   - Body shows individual colored circular rings (with integer inside) + reset countdown per window.
  */
-export function renderQuotaItemCard(React, { entry, displayMode, nowMs, compact, onRefreshSource }) {
+export function renderQuotaItemCard(
+  React,
+  { entry, displayMode, showRatio = false, nowMs, compact, onRefreshSource },
+) {
   const h = React.createElement;
   const { item, sourceId, sourceBadge, sourceLabel, showBadge, displayName, isRefreshing } = entry;
   const titleText = displayName || item.groupLabel || item.shortLabel;
@@ -393,6 +406,6 @@ export function renderQuotaItemCard(React, { entry, displayMode, nowMs, compact,
         : null,
     ),
     errorText ? h('div', { className: 'dsh-q-error-text' }, errorText) : null,
-    renderWindowChips(React, { windows: item.windows || [], displayMode, nowMs, compact }),
+    renderWindowChips(React, { windows: item.windows || [], displayMode, showRatio, nowMs, compact }),
   );
 }

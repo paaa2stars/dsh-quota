@@ -123,6 +123,9 @@ export function createApiHandler(ctx, manager, store) {
           if (body.displayMode === 'remaining' || body.displayMode === 'used') {
             draft.displayMode = body.displayMode;
           }
+          if (typeof body.showRatio === 'boolean') {
+            draft.showRatio = body.showRatio;
+          }
           if (typeof body.autoRefreshOnTurnEnd === 'boolean') {
             draft.autoRefreshOnTurnEnd = body.autoRefreshOnTurnEnd;
           }
