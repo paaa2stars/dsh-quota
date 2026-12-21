@@ -26,6 +26,16 @@ const SOURCE_BADGE_MAP = {
   clinepass: 'Cline',
   'ollama-cloud': 'Ollama',
   openkodo: 'OpenKodo',
+  'github-copilot': 'Copilot',
+  'opencode-go': 'OpenCode Go',
+  mistral: 'Mistral',
+  xiaomi: 'MiMo 余额',
+  'xiaomi-plan-cn': 'MiMo 套餐',
+  'xiaomi-plan-sgp': 'MiMo 套餐',
+  'xiaomi-plan-ams': 'MiMo 套餐',
+  huggingface: 'Hugging Face',
+  radius: 'Radius',
+  'vercel-ai-gateway': 'Vercel',
 };
 
 function buildApiUrl(subpath) {
@@ -206,6 +216,7 @@ export function describeCredentialBadge(cred) {
   if (cred.source === 'claude-cli' || cred.source === 'codex-cli') {
     return ref ? `本地登录 · ${ref}` : '本地登录';
   }
+  if (cred.source === 'dsh-pi-ai') return 'DSH 登录';
   return ref ? `DSH 凭据 · ${ref}` : 'DSH 凭据';
 }
 

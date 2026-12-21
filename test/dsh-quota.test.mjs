@@ -19,12 +19,19 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 import { matchSourcesForModel } from '../src/shared/model-map.js';
-import { formatResetCountdown, formatScaledCurrency, parseScaledDecimal, severityOfUsedPercent } from '../src/shared/format.js';
+import {
+  formatResetCountdown,
+  formatScaledCurrency,
+  parseScaledDecimal,
+  PROVIDER_CATALOG,
+  severityOfUsedPercent,
+} from '../src/shared/format.js';
 import { parseAgyPoolPayload, queryAgyLink } from '../src/host/providers/agy-link.js';
 import { parseDeepSeekAccountBalance, queryDeepSeekAccount } from '../src/host/providers/deepseek-account.js';
 import { parseMagpieCards } from '../src/host/providers/magpie.js';
 import { detectAvailableProviders, queryProvider } from '../src/host/providers/index.js';
 import {
+  parseGitHubCopilotUsageResponse,
   parseAnthropicUsageResponse,
   parseCodexUsageResponse,
   parseDeepSeekBalanceResponse,
@@ -32,7 +39,15 @@ import {
   parseMiniMaxResponse,
   parseMoonshotBalanceResponse,
   parseOpenRouterResponse,
+  parseHuggingFaceCreditsResponse,
+  parseMistralBudgetResponse,
+  parseOpenCodeGoUsageResponse,
+  parseRadiusBillingResponse,
   parseZaiResponse,
+  parseVercelGatewayCreditsResponse,
+  parseXiaomiBalanceResponse,
+  parseXiaomiTokenPlanResponse,
+  radiusOrganizationId,
 } from '../src/host/providers/coding-plans.js';
 import { describeProviderCredential, resolveProviderCredential, saveProviderCredential } from '../src/host/credentials.js';
 import { QuotaConfigStore } from '../src/host/store.js';
@@ -52,6 +67,7 @@ import {
   selectVisibleEntries,
   shortWindowTag,
   shouldShowSourceBadge,
+  sourceBadgeOf,
 } from '../src/client/api.js';
 import { renderQuotaItemCard, renderWindowChips, windowSubText } from '../src/client/rings.js';
 import {
@@ -87,6 +103,8 @@ function makeMockReact(stateOverrides = []) {
 function createMockHostCtx({
   dshHome,
   credentials = {},
+  /** Credential records a DSH sign-in wrote, by record key (`llm-pi-ai:<provider>`). */
+  records = {},
   loaderEntries = [],
   deepseekAccount = null,
   webServer = null,
@@ -95,6 +113,7 @@ function createMockHostCtx({
   const listenerOpts = new Map();
   const disposers = [];
   const credMap = new Map(Object.entries(credentials));
+  const recordMap = new Map(Object.entries(records));
 
   const services = new Map([
     ['dshHomePath', (...parts) => join(dshHome, ...parts)],
@@ -108,6 +127,7 @@ function createMockHostCtx({
         unset: async (ref) => {
           credMap.delete(ref);
         },
+        readRecord: async (key) => recordMap.get(key),
       },
     ],
     [
@@ -274,6 +294,38 @@ test('model-to-source mapper matches exact region-split providers and proxied ve
   assert.deepEqual(
     matchSourcesForModel({ provider: 'deepseek-api-key', model: 'deepseek-chat' }, enabled),
     ['deepseek'],
+  );
+  // Platforms that bill their own account: the route picks the source, never the model name
+  const platforms = [...enabled, 'opencode-go', 'github-copilot', 'mistral', 'xiaomi', 'xiaomi-plan-cn', 'xiaomi-plan-sgp', 'huggingface', 'radius', 'vercel-ai-gateway'];
+  assert.deepEqual(matchSourcesForModel({ provider: 'opencode-go', model: 'claude-sonnet-4' }, platforms), ['opencode-go']);
+  assert.deepEqual(matchSourcesForModel({ provider: 'opencode-go', model: 'grok-code' }, enabled), []);
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'github-copilot', model: 'claude-sonnet-4' }, platforms),
+    ['github-copilot'],
+  );
+  assert.deepEqual(matchSourcesForModel({ provider: 'mistral', model: 'mistral-large' }, platforms), ['mistral']);
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'xiaomi-token-plan-cn', model: 'MiMo-V2.6' }, platforms),
+    ['xiaomi-plan-cn'],
+  );
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'xiaomi-token-plan-sgp', model: 'MiMo-V2.6' }, platforms),
+    ['xiaomi-plan-sgp'],
+  );
+  assert.deepEqual(matchSourcesForModel({ provider: 'xiaomi', model: 'MiMo-V2.6' }, platforms), ['xiaomi']);
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'huggingface', model: 'claude-sonnet-4' }, platforms),
+    ['huggingface'],
+  );
+  assert.deepEqual(matchSourcesForModel({ provider: 'radius', model: 'claude-sonnet-4' }, platforms), ['radius']);
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'vercel-ai-gateway', model: 'claude-sonnet-4' }, platforms),
+    ['vercel-ai-gateway'],
+  );
+  assert.deepEqual(
+    matchSourcesForModel({ provider: 'my-gateway', model: 'mistral/mistral-large' }, ['mistral']),
+    [],
+    'a custom gateway serving a Mistral model does not refresh the Mistral source',
   );
   // Disabled sources are never returned
   assert.deepEqual(matchSourcesForModel({ provider: 'antigravity', model: 'gemini-4-neon' }, ['zai-cn']), []);
@@ -444,6 +496,153 @@ test('provider response parsers normalize agy-link, magpie, and coding plans acc
   const or = parseOpenRouterResponse({ data: { total_credits: 20, total_usage: 5 } });
   assert.equal(or[0].remainingPercent, 75);
   assert.equal(or[0].label, '积分');
+
+  // 6. OpenCode Go: `percent` is how much of each limit is used
+  const oc = parseOpenCodeGoUsageResponse({
+    usage: {
+      rolling: { status: 'ok', percent: 30, resetsAt: '2026-11-21T15:00:00.000Z' },
+      weekly: { status: 'rate-limited', percent: 100, resetsAt: '2026-11-23T00:00:00.000Z' },
+      monthly: { status: 'ok', percent: 50, resetsAt: '2026-12-01T00:00:00.000Z' },
+    },
+  });
+  assert.deepEqual(
+    oc.map((w) => [w.id, w.label, w.usedPercent]),
+    [
+      ['5h', '5小时额度', 30],
+      ['7d', '周额度', 100],
+      ['monthly', '月额度', 50],
+    ],
+  );
+
+  // 7. GitHub Copilot: server-computed percent remaining; unlimited meters are left out
+  const copilot = parseGitHubCopilotUsageResponse({
+    copilot_plan: 'individual_max',
+    quota_reset_date_utc: '2026-11-01T00:00:00.000Z',
+    quota_snapshots: {
+      chat: { percent_remaining: 100, unlimited: true, has_quota: true, entitlement: 0, remaining: 0 },
+      completions: { percent_remaining: 100, unlimited: true, has_quota: true },
+      premium_interactions: {
+        percent_remaining: 99.9,
+        unlimited: false,
+        has_quota: true,
+        quota_remaining: 19999.9,
+        remaining: 19999,
+        entitlement: 20000,
+      },
+    },
+  });
+  assert.equal(copilot.length, 1);
+  assert.equal(copilot[0].id, 'premium');
+  assert.equal(copilot[0].label, '高级请求');
+  assert.equal(copilot[0].usedPercent, 0.1);
+  assert.equal(copilot[0].resetsAt, '2026-11-01T00:00:00.000Z');
+  assert.equal(copilot[0].text, '1 / 20K');
+  assert.deepEqual(
+    parseGitHubCopilotUsageResponse({
+      quotaSnapshots: { premium_interactions: { has_quota: false, entitlement: '50' } },
+    }),
+    [],
+    'a meter the plan lacks has nothing to show',
+  );
+
+  // 8. Mistral budgets: Vibe windows shortest first, then the API billing period; a budget that
+  //    could not be derived (null currency) is skipped
+  const mistral = parseMistralBudgetResponse({
+    api_budget: { usage_percentage: 42, initial_budget: 100, currency: 'EUR', reset_at: '2027-01-01T00:00:00Z' },
+    vibe_budget: {
+      usage_percentage: 42,
+      initial_budget: 100,
+      currency: 'EUR',
+      reset_at: '2027-01-01T00:00:00Z',
+      windows: [
+        { name: 'month', amount: 100, used: 42, usage_percentage: 42, resets_at: '2027-01-01T00:00:00Z' },
+        { name: 'week', amount: 25, used: 5, usage_percentage: 20, resets_at: '2026-12-14T09:00:00Z' },
+        { name: '5h', amount: 5, used: 0, usage_percentage: 0, resets_at: null },
+      ],
+    },
+  });
+  assert.deepEqual(
+    mistral.map((w) => [w.id, w.label, w.usedPercent, w.text ?? '']),
+    [
+      ['vibe-5h', 'Vibe 5小时额度', 0, '0.00 / 5.00'],
+      ['vibe-7d', 'Vibe 周额度', 20, '5.00 / 25.00'],
+      ['vibe-monthly', 'Vibe 月额度', 42, '42.00 / 100.00'],
+      ['api-monthly', 'API 月额度', 42, ''],
+    ],
+  );
+  assert.deepEqual(
+    parseMistralBudgetResponse({
+      api_budget: { usage_percentage: 0, initial_budget: 0, currency: null, reset_at: '2027-01-01T00:00:00Z' },
+      vibe_budget: { usage_percentage: 0, initial_budget: 0, currency: null, reset_at: '2027-01-01T00:00:00Z' },
+    }),
+    [],
+  );
+
+  // 9. Xiaomi MiMo: plan credits (UTC stamp without zone marker) and pay-as-you-go balance lines
+  const xiaomiPlan = parseXiaomiTokenPlanResponse({
+    object: 'token_plan',
+    period: { start_at: '2026-09-21 23:59:59', end_at: '2027-09-21 23:59:59' },
+    quota: { total_credits: 10000000, used_credits: 1500000, remaining_credits: 8500000 },
+  });
+  assert.equal(xiaomiPlan.length, 1);
+  assert.equal(xiaomiPlan[0].id, 'credits');
+  assert.equal(xiaomiPlan[0].usedPercent, 15);
+  assert.equal(xiaomiPlan[0].text, '1.5M / 10M');
+  assert.equal(xiaomiPlan[0].resetsAt, '2027-09-21T23:59:59.000Z');
+  assert.deepEqual(
+    parseXiaomiBalanceResponse({
+      balance_infos: [
+        {
+          currency: 'CNY',
+          cash_balance: '100.50',
+          gift_balance: '20.00',
+          credit_limit: '500.00',
+          credit_available: '380.00',
+          total_available: '500.50',
+        },
+      ],
+    }).map((w) => [w.id, w.label, w.text]),
+    [
+      ['total', '总额', '¥500.50'],
+      ['balance', '余额', '¥100.50'],
+      ['bonus', '赠金', '¥20.00'],
+    ],
+  );
+
+  // 10. Prepaid balances: Hugging Face, Radius, Vercel AI Gateway (with and without a Token Pass)
+  assert.equal(parseHuggingFaceCreditsResponse({ balanceUsd: 12.5, billingMode: 'prepaid' })[0].text, '$12.50');
+  assert.deepEqual(parseHuggingFaceCreditsResponse({ detail: 'Not found' }), []);
+  assert.equal(parseRadiusBillingResponse({ balance: { available: 10.5, reserved: 0.5 } })[0].text, '$10.50');
+  assert.deepEqual(
+    parseVercelGatewayCreditsResponse({
+      balance: '95.50',
+      token_pass: {
+        remaining: '12.34',
+        resets_at: '2026-12-01T00:00:00.000Z',
+        window: { limit: '4.00', used: '1.25', resets_at: '2026-11-15T17:00:00.000Z' },
+      },
+      total_used: '4.50',
+    }).map((w) => [w.id, w.label, w.usedPercent ?? w.text, w.resetsAt]),
+    [
+      ['5h', '5小时额度', 31.3, '2026-11-15T17:00:00.000Z'],
+      ['pass', 'Token Pass', '$12.34', '2026-12-01T00:00:00.000Z'],
+      ['balance', '余额', '$95.50', ''],
+    ],
+  );
+  assert.deepEqual(
+    parseVercelGatewayCreditsResponse({ balance: '95.50', token_pass: null, total_used: '4.50' }).map((w) => w.id),
+    ['balance'],
+  );
+
+  // 11. Radius keys and access tokens are JWTs carrying the organization id
+  const b64url = (payload) => Buffer.from(JSON.stringify(payload)).toString('base64url');
+  assert.equal(
+    radiusOrganizationId(`piga.${b64url({ alg: 'none' })}.${b64url({ account_id: 'org_abc-123_XY' })}.sig`),
+    'org_abc-123_XY',
+  );
+  assert.equal(radiusOrganizationId(`${b64url({ alg: 'none' })}.${b64url({ account_id: 'org_from_jwt' })}.sig`), 'org_from_jwt');
+  assert.equal(radiusOrganizationId('sk-opaque'), '');
+  assert.equal(radiusOrganizationId(`${b64url({})}.${b64url({ sub: 'x' })}.sig`), '');
 });
 
 test('provider errors say what went wrong instead of a bare "HTTP 200"', async () => {
@@ -2529,4 +2728,249 @@ test('client keeps order entries for unloaded sources and surfaces stale items i
   const cardText = textOf(card);
   assert.ok(cardText.includes('刷新失败，显示上次数据'), cardText);
   assert.ok(cardText.includes('socket hang up'), cardText);
+});
+
+test('credentials reuse the sign-ins DSH stores for pi-ai providers; subscription-only sources ignore API keys', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-signin-'));
+  const guarded = [
+    'ANTHROPIC_OAUTH_TOKEN',
+    'CLAUDE_CODE_OAUTH_TOKEN',
+    'ANTHROPIC_API_KEY',
+    'OPENAI_CODEX_API_KEY',
+    'KIMI_API_KEY',
+    'ZAI_CODING_CN_API_KEY',
+    'COPILOT_GITHUB_TOKEN',
+  ];
+  const saved = Object.fromEntries(guarded.map((name) => [name, process.env[name]]));
+  for (const name of guarded) delete process.env[name];
+  try {
+    const loaderEntries = [
+      { options: { config: { providers: { anthropic: { apiKeyEnv: 'ANTHROPIC_API_KEY' } } } } },
+    ];
+    const ctx = createMockHostCtx({
+      dshHome: dir,
+      credentials: { ANTHROPIC_API_KEY: 'sk-ant-payg' },
+      loaderEntries,
+      records: {
+        'llm-pi-ai:anthropic': {
+          kind: 'grant',
+          payload: { type: 'oauth', access: 'claude-access', refresh: 'claude-refresh', expires: 1 },
+        },
+        'llm-pi-ai:kimi-coding': {
+          kind: 'grant',
+          payload: { type: 'oauth', access: 'kimi-access', refresh: 'kimi-refresh', expires: 2 },
+        },
+        'llm-pi-ai:openai-codex': {
+          kind: 'grant',
+          payload: { type: 'oauth', access: 'codex-access', refresh: 'codex-refresh', expires: 3, accountId: 'acc-1' },
+        },
+        'llm-pi-ai:zai-coding-cn': { kind: 'api-key', key: 'zai-key' },
+        'llm-pi-ai:github-copilot': {
+          kind: 'grant',
+          payload: { type: 'oauth', access: 'tid=short-lived', refresh: 'gho_github-token', expires: 4 },
+        },
+      },
+    });
+
+    // 1. An OAuth grant signs in the subscription sources
+    const claude = await resolveProviderCredential(ctx, 'anthropic');
+    assert.equal(claude.value, 'claude-access');
+    assert.equal(claude.source, 'dsh-pi-ai');
+    assert.equal(claude.ref, 'llm-pi-ai:anthropic');
+    const codex = await resolveProviderCredential(ctx, 'codex');
+    assert.equal(codex.value, 'codex-access');
+    assert.equal(codex.accountId, 'acc-1');
+    assert.equal((await resolveProviderCredential(ctx, 'kimi')).value, 'kimi-access');
+    const copilot = await resolveProviderCredential(ctx, 'github-copilot');
+    assert.equal(copilot.value, 'tid=short-lived');
+    assert.equal(copilot.refreshToken, 'gho_github-token');
+
+    // 2. An API key a pi-ai login stored serves the key-based sources
+    const zai = await resolveProviderCredential(ctx, 'zai-cn');
+    assert.equal(zai.value, 'zai-key');
+    assert.equal(zai.ref, 'llm-pi-ai:zai-coding-cn');
+
+    // 3. The UI learns where the credential came from, never what it is
+    const claudeDesc = await describeProviderCredential(ctx, 'anthropic');
+    assert.equal(claudeDesc.configured, true);
+    assert.equal(claudeDesc.isPluginManaged, false);
+    assert.equal('value' in claudeDesc, false);
+    assert.equal(describeCredentialBadge(claudeDesc), 'DSH 登录');
+
+    // 4. First-run discovery enables every source a sign-in unlocks
+    const detected = await detectAvailableProviders(ctx);
+    for (const id of ['anthropic', 'codex', 'kimi', 'zai-cn', 'github-copilot']) {
+      assert.ok(detected.includes(id), `${id} should be detected`);
+    }
+
+    // 5. A Claude API key alone is pay-as-you-go: no subscription usage to show
+    const keyOnly = createMockHostCtx({
+      dshHome: dir,
+      credentials: { ANTHROPIC_API_KEY: 'sk-ant-payg' },
+      loaderEntries,
+    });
+    assert.equal(await resolveProviderCredential(keyOnly, 'anthropic'), null);
+    assert.equal((await detectAvailableProviders(keyOnly)).includes('anthropic'), false);
+  } finally {
+    for (const name of guarded) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('every DSH provider route maps to at most one quota source, and the addable ones with a quota API are covered', () => {
+  const routeOwners = new Map();
+  for (const meta of PROVIDER_CATALOG) {
+    for (const route of meta.piAiProviderIds || []) {
+      assert.equal(routeOwners.has(route), false, `route ${route} is claimed by two sources`);
+      routeOwners.set(route, meta.id);
+    }
+    assert.ok(meta.label && meta.shortLabel && meta.description, `${meta.id} needs label, shortLabel and description`);
+    if (meta.oauthOnly) assert.ok(Array.isArray(meta.piAiProviderIds), `${meta.id} names the routes it signs in`);
+  }
+  assert.deepEqual(
+    [...routeOwners.keys()].sort(),
+    [
+      'anthropic',
+      'deepseek',
+      'github-copilot',
+      'huggingface',
+      'kimi-coding',
+      'magpie',
+      'minimax',
+      'minimax-cn',
+      'mistral',
+      'moonshotai',
+      'moonshotai-cn',
+      'openai-codex',
+      'opencode-go',
+      'openrouter',
+      'radius',
+      'vercel-ai-gateway',
+      'xiaomi',
+      'xiaomi-token-plan-ams',
+      'xiaomi-token-plan-cn',
+      'xiaomi-token-plan-sgp',
+      'zai',
+      'zai-coding-cn',
+    ],
+  );
+  // Client badge map and host catalog name the same sources with the same short names
+  for (const meta of PROVIDER_CATALOG) {
+    assert.equal(sourceBadgeOf(meta.id), meta.shortLabel, `badge of ${meta.id}`);
+  }
+});
+
+test('new sources query their provider with the credential DSH already holds', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-q-platforms-'));
+  const b64url = (payload) => Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const radiusKey = `piga.${b64url({ alg: 'none' })}.${b64url({ account_id: 'org_test' })}.sig`;
+  try {
+    const calls = [];
+    const fetchImpl = async (url, init = {}) => {
+      const urlText = String(url);
+      calls.push({ url: urlText, headers: init.headers || {} });
+      if (urlText.includes('copilot_internal/user')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              quota_snapshots: { premium_interactions: { percent_remaining: 75, entitlement: 300, remaining: 225 } },
+              quota_reset_date_utc: '2026-12-01T00:00:00.000Z',
+            }),
+        };
+      }
+      if (urlText.includes('ai-gateway.vercel.sh')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ balance: '95.50', token_pass: null, total_used: '4.50' }) };
+      }
+      if (urlText.includes('xiaomimimo.com')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ quota: { total_credits: 1000, used_credits: 250 }, period: { end_at: '2027-01-21 23:59:59' } }),
+        };
+      }
+      if (urlText.includes('radius.pi.dev')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ balance: { available: 10.5 } }) };
+      }
+      if (urlText.includes('api.mistral.ai')) {
+        return { ok: false, status: 401, text: async () => '{"message":"unauthorized"}' };
+      }
+      if (urlText.includes('opencode.ai')) {
+        return {
+          ok: false,
+          status: 403,
+          text: async () =>
+            JSON.stringify({ type: 'error', error: { type: 'EntitlementError', message: 'OpenCode Go subscription required.' } }),
+        };
+      }
+      return { ok: true, status: 200, text: async () => '{}' };
+    };
+    const ctx = createMockHostCtx({
+      dshHome: dir,
+      credentials: {
+        AI_GATEWAY_API_KEY: 'vgk',
+        XIAOMI_TOKEN_PLAN_SGP_API_KEY: 'tp-sgp',
+        MISTRAL_API_KEY: 'mk',
+        RADIUS_API_KEY: radiusKey,
+        OPENCODE_API_KEY: 'ok',
+      },
+      records: {
+        'llm-pi-ai:github-copilot': {
+          kind: 'grant',
+          payload: { type: 'oauth', access: 'tid=short-lived', refresh: 'gho_github-token', expires: 4 },
+        },
+      },
+    });
+
+    // GitHub Copilot: the quota endpoint wants the long-lived GitHub token, not Copilot's inference token
+    const copilot = await queryProvider(ctx, 'github-copilot', {}, { fetchImpl });
+    assert.equal(copilot.status, 'ok');
+    assert.equal(copilot.items[0].windows[0].text, '75 / 300');
+    assert.equal(copilot.items[0].windows[0].usedPercent, 25);
+    assert.equal(calls.at(-1).url, 'https://api.github.com/copilot_internal/user');
+    assert.equal(calls.at(-1).headers.Authorization, 'token gho_github-token');
+    assert.equal(calls.at(-1).headers['User-Agent'], 'GitHubCopilotChat/0.26.7');
+
+    // Vercel AI Gateway
+    const vercel = await queryProvider(ctx, 'vercel-ai-gateway', {}, { fetchImpl });
+    assert.equal(vercel.items[0].windows[0].text, '$95.50');
+    assert.equal(calls.at(-1).url, 'https://ai-gateway.vercel.sh/v1/credits');
+    assert.equal(calls.at(-1).headers.Authorization, 'Bearer vgk');
+
+    // Xiaomi Token Plan: each region has its own host
+    const xiaomiSgp = await queryProvider(ctx, 'xiaomi-plan-sgp', {}, { fetchImpl });
+    assert.equal(xiaomiSgp.status, 'ok');
+    assert.equal(calls.at(-1).url, 'https://token-plan-sgp.xiaomimimo.com/v1/platform/token_plan');
+    assert.equal(xiaomiSgp.items[0].windows[0].usedPercent, 25);
+    assert.equal(xiaomiSgp.items[0].windows[0].resetsAt, '2027-01-21T23:59:59.000Z');
+
+    // Radius: the organization comes from the key itself
+    const radius = await queryProvider(ctx, 'radius', {}, { fetchImpl });
+    assert.equal(radius.items[0].windows[0].text, '$10.50');
+    assert.equal(calls.at(-1).url, 'https://radius.pi.dev/v1/organizations/org_test/billing');
+    const opaque = createMockHostCtx({ dshHome: dir, credentials: { RADIUS_API_KEY: 'opaque-key' } });
+    const callsBefore = calls.length;
+    const radiusUnknown = await queryProvider(opaque, 'radius', {}, { fetchImpl });
+    assert.equal(radiusUnknown.status, 'error');
+    assert.equal(radiusUnknown.message, '无法从密钥中识别 Radius 组织');
+    assert.equal(calls.length, callsBefore, 'no request is sent without an organization');
+
+    // Mistral authenticates with x-api-key and explains a rejected key
+    const mistral = await queryProvider(ctx, 'mistral', {}, { fetchImpl });
+    assert.equal(mistral.status, 'error');
+    assert.equal(mistral.message, 'API Key 无效，或没有查看预算的权限');
+    assert.equal(calls.at(-1).headers['x-api-key'], 'mk');
+    assert.equal('Authorization' in calls.at(-1).headers, false);
+
+    // OpenCode Go explains that the key has no Go subscription
+    const opencode = await queryProvider(ctx, 'opencode-go', {}, { fetchImpl });
+    assert.equal(opencode.status, 'error');
+    assert.equal(opencode.message, '密钥无效，或该密钥没有 OpenCode Go 订阅');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

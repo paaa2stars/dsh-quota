@@ -17,7 +17,7 @@
 - **三色环形进度条 + 逐窗口独立展示**：5小时 / 周 / 月 / 积分每个窗口均有独立 SVG 圆环（充裕绿 / 偏低琥珀 / 告急红），支持切换「剩余 / 已用」比例；可开启「显示比例数值」让具体用量（如 `0 / 12000`）与重置倒计时并列常驻显示，三种位置表现一致。
 - **精细化管理**：在独立设置页「设置 → 模型额度」中可逐项勾选额度项与窗口、内联编辑别名、调整排序并实时预览。
 - **会话完成后自动刷新**：监听 DSH `agent/status`（`running -> idle`），仅刷新本轮实际使用模型对应的数据源，并通过 SSE 实时同步界面。
-- **多数据源开箱即用**：自动发现 Antigravity、Magpie 网关、DeepSeek 账号（DSH 原生登录态，支持总额 / 余额 / 赠金）、DeepSeek API、智谱 GLM（国内）/ Z.ai（海外）、Kimi Code、Moonshot 余额（国内 / 海外）、Claude Pro / Max、Codex / ChatGPT、MiniMax（国内 / 海外）、OpenRouter、SiliconFlow、CommandCode、Cline Pass、Ollama Cloud、OpenKodo，密钥安全存放在 DSH 凭据库中。
+- **多数据源开箱即用**：自动发现 Antigravity、Magpie 网关、DeepSeek 账号（DSH 原生登录态，支持总额 / 余额 / 赠金）、DeepSeek API、智谱 GLM（国内）/ Z.ai（海外）、Kimi Code、Moonshot 余额（国内 / 海外）、Claude Pro / Max、Codex / ChatGPT、GitHub Copilot、OpenCode Go、Mistral、MiniMax（国内 / 海外）、小米 MiMo（余额与 Token Plan）、OpenRouter、SiliconFlow、CommandCode、Cline Pass、Ollama Cloud、OpenKodo、Hugging Face、Radius、Vercel AI Gateway，密钥安全存放在 DSH 凭据库中。
 - **无缝向后兼容**：从旧版 `dsh-model-quota` 升级时自动兼容旧配置文件（`~/.dsh/storages/model-quota.json`）与旧凭据前缀（`DSH_MODEL_QUOTA_*`）。
 
 ## 安装
@@ -53,12 +53,15 @@ bash scripts/install.sh --dry-run
 
 ## 数据源与凭据
 
-支持 Antigravity、Magpie 网关、DeepSeek 账号、DeepSeek API、智谱 GLM（国内）/ Z.ai（海外）、Kimi Code、Moonshot（国内 / 海外）、Claude Pro / Max、Codex / ChatGPT、MiniMax（国内 / 海外）、OpenRouter、SiliconFlow、CommandCode、Cline Pass、Ollama Cloud 和 OpenKodo。
+支持 Antigravity、Magpie 网关、DeepSeek 账号、DeepSeek API、智谱 GLM（国内）/ Z.ai（海外）、Kimi Code、Moonshot（国内 / 海外）、Claude Pro / Max、Codex / ChatGPT、GitHub Copilot、OpenCode Go、Mistral、MiniMax（国内 / 海外）、小米 MiMo（余额，以及国内 / 新加坡 / 阿姆斯特丹三站的 Token Plan）、OpenRouter、SiliconFlow、CommandCode、Cline Pass、Ollama Cloud、OpenKodo、Hugging Face、Radius 和 Vercel AI Gateway。
 
 - 优先自动发现 DSH 凭据库、已有模型供应商配置、环境变量及支持的本机 CLI 登录态。
+- 在 DSH 里登录过的 Claude Pro / Max、Kimi Code、Codex / ChatGPT、GitHub Copilot 会直接复用 DSH 的登录记录，不需要再配置密钥。
 - 在「设置 → 模型额度」中，可以为支持的数据源保存独立凭据；独立凭据写入 DSH 凭据库，而不是插件配置文件。
 - 界面只显示命中的凭据变量名或来源，不显示密钥值或脱敏密钥串。
 - 每个数据源都可以单独停用，也可以逐项选择额度窗口、别名、顺序和刷新间隔。
+
+DSH 里可以添加、但服务商没有提供额度或余额接口的提供商（例如 OpenAI API、Azure OpenAI、Amazon Bedrock、Gemini API Key、xAI、Groq、Cerebras、NVIDIA NIM、Ant Ling）无法作为数据源；Qwen Token Plan 的额度需要千问平台登录态才能查询，DSH 配置的套餐密钥查不到，暂不支持。
 
 ## 数据与隐私
 
@@ -68,7 +71,7 @@ bash scripts/install.sh --dry-run
 
 | 文件或服务 | 用途 |
 | --- | --- |
-| DSH 凭据库与模型供应商配置 | 发现已有凭据引用、网关地址和 DeepSeek 登录态 |
+| DSH 凭据库与模型供应商配置 | 发现已有凭据引用、网关地址、DeepSeek 登录态，以及各模型供应商在 DSH 中的登录记录（`llm-pi-ai:<提供商>`） |
 | `$DSH_HOME/agy-accounts/pool.json` | 读取 Antigravity 账号池的额度快照 |
 | `$DSH_HOME/plugins/dsh-magpie-connector/settings.json` | 发现 Magpie 网关地址与凭据变量名 |
 | `~/.claude/settings.json` | 发现匹配智谱 GLM 或 Z.ai 区域的 Claude 兼容配置 |
@@ -86,6 +89,13 @@ bash scripts/install.sh --dry-run
 - Kimi / Moonshot：`api.kimi.com`、`api.moonshot.cn`、`api.moonshot.ai`
 - Claude / Codex：`api.anthropic.com`、`chatgpt.com`
 - MiniMax：`www.minimaxi.com`、`www.minimax.cn`、`www.minimax.io`
+- GitHub Copilot：`api.github.com`
+- OpenCode Go：`opencode.ai`
+- Mistral：`api.mistral.ai`
+- 小米 MiMo：`api.xiaomimimo.com`、`token-plan-cn.xiaomimimo.com`、`token-plan-sgp.xiaomimimo.com`、`token-plan-ams.xiaomimimo.com`
+- Hugging Face：`huggingface.co`
+- Radius：`radius.pi.dev`
+- Vercel AI Gateway：`ai-gateway.vercel.sh`
 - 其他数据源：`openrouter.ai`、`api.siliconflow.cn`、`api.commandcode.ai`、`api.cline.bot`、`ollama.com`、`api.openkodo.dev`
 - Magpie 与 Antigravity：使用本机或用户配置中的对应网关地址
 

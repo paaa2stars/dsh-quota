@@ -3,6 +3,13 @@
  * quota source IDs that should be refreshed right after that session completes a turn.
  */
 
+/** Xiaomi Token Plan routes by region, each with its own key and its own quota source. */
+const XIAOMI_PLAN_SOURCES = {
+  'xiaomi-token-plan-cn': 'xiaomi-plan-cn',
+  'xiaomi-token-plan-sgp': 'xiaomi-plan-sgp',
+  'xiaomi-token-plan-ams': 'xiaomi-plan-ams',
+};
+
 /**
  * Match enabled quota source IDs corresponding to the model used in a completed turn.
  *
@@ -18,6 +25,8 @@
  *   - ('minimax-cn', 'MiniMax-M2.5')         -> ['minimax-cn']
  *   - ('minimax', 'MiniMax-M2.5')            -> ['minimax']
  *   - ('magpie', 'zcode/GLM-5.4')            -> ['magpie', 'zai-cn', 'zai'] (whichever are enabled)
+ *   - ('opencode-go', 'grok-code')           -> ['opencode-go']
+ *   - ('xiaomi-token-plan-cn', 'MiMo-V2.6')  -> ['xiaomi-plan-cn']
  *
  * @param {{ provider?: string, model?: string } | null | undefined} selection
  * @param {string[]} enabledSourceIds
@@ -43,7 +52,17 @@ export function matchSourcesForModel(selection, enabledSourceIds = []) {
     provider.includes('commandcode') ||
     provider.includes('cline') ||
     provider.includes('ollama') ||
-    provider.includes('openkodo');
+    provider.includes('openkodo') ||
+    provider.includes('opencode') ||
+    provider.includes('copilot') ||
+    provider.includes('github') ||
+    provider.includes('mistral') ||
+    provider.includes('xiaomi') ||
+    provider.includes('mimo') ||
+    provider.includes('huggingface') ||
+    provider.includes('hugging') ||
+    provider.includes('radius') ||
+    provider.includes('vercel');
   const allowModelVendorFallback = !independentBillingProvider;
 
   /** @type {Set<string>} */
@@ -147,8 +166,34 @@ export function matchSourcesForModel(selection, enabledSourceIds = []) {
     addIfEnabled('openkodo');
   }
 
+  // 8. Platforms that bill their own account, whatever model they serve
+  if (provider.includes('opencode')) {
+    addIfEnabled('opencode-go');
+  }
+  if (provider.includes('copilot') || provider.includes('github')) {
+    addIfEnabled('github-copilot');
+  }
+  if (provider.includes('mistral')) {
+    addIfEnabled('mistral');
+  }
+  const xiaomiPlanSource = XIAOMI_PLAN_SOURCES[provider];
+  if (xiaomiPlanSource) {
+    addIfEnabled(xiaomiPlanSource);
+  } else if (provider.includes('xiaomi') || provider.includes('mimo')) {
+    addIfEnabled('xiaomi');
+  }
+  if (provider.includes('huggingface') || provider.includes('hugging')) {
+    addIfEnabled('huggingface');
+  }
+  if (provider.includes('radius')) {
+    addIfEnabled('radius');
+  }
+  if (provider.includes('vercel')) {
+    addIfEnabled('vercel-ai-gateway');
+  }
+
   // Fallback exact provider ID match for custom/direct sources (skipping explicitly routed IDs that could over-match on model names)
-  const regionSplitIds = new Set([
+  const routedOnlyIds = new Set([
     'deepseek',
     'deepseek-account',
     'zai',
@@ -158,10 +203,20 @@ export function matchSourcesForModel(selection, enabledSourceIds = []) {
     'moonshot-cn',
     'minimax',
     'minimax-cn',
+    'github-copilot',
+    'opencode-go',
+    'mistral',
+    'xiaomi',
+    'xiaomi-plan-cn',
+    'xiaomi-plan-sgp',
+    'xiaomi-plan-ams',
+    'huggingface',
+    'radius',
+    'vercel-ai-gateway',
   ]);
   if (allowModelVendorFallback) {
     for (const id of enabledSourceIds) {
-      if (regionSplitIds.has(id)) continue;
+      if (routedOnlyIds.has(id)) continue;
       if (combined.includes(id)) matched.add(id);
     }
   }

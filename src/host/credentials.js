@@ -4,9 +4,11 @@
  * Resolution order per provider:
  *   1. Plugin-specific DSH credential ref (`DSH_QUOTA_*`) via `ctx.credentials`
  *   2. Legacy plugin credential ref (`DSH_MODEL_QUOTA_*`) for seamless upgrades
- *   3. Standard DSH credential refs (e.g. `ZAI_CODING_CN_API_KEY`, `MAGPIE_GATEWAY_KEY`) via `ctx.credentials`
- *   4. `process.env` fallbacks
- *   5. Well-known local CLI auth files (e.g. `~/.claude/.credentials.json`, `~/.claude/settings.json`, `~/.codex/auth.json`)
+ *   3. The provider's `apiKeyEnv` as configured in DSH's `llm-pi-ai` settings
+ *   4. Standard DSH credential refs (e.g. `ZAI_CODING_CN_API_KEY`, `MAGPIE_GATEWAY_KEY`) via `ctx.credentials`
+ *   5. `process.env` fallbacks for every ref above
+ *   6. DSH sign-in records written by the `llm-pi-ai` adapter (`llm-pi-ai:<provider>`: an API key or an OAuth grant)
+ *   7. Well-known local CLI auth files (e.g. `~/.claude/.credentials.json`, `~/.claude/settings.json`, `~/.codex/auth.json`)
  *
  * Raw secrets are NEVER returned to the browser or written into `quota.json`.
  */
@@ -106,8 +108,59 @@ export function hasPiAiProviderConfigured(ctx, piAiProviderId) {
 }
 
 /**
+ * Turn one credential record as DSH's `llm-pi-ai` adapter stores it into the token the
+ * provider's quota endpoint accepts. An `api-key` record carries the key; a `grant` record
+ * carries pi-ai's own OAuth credential, whose `access` is the bearer token and whose
+ * `refresh` / `expires` let an adapter renew a short-lived token itself.
+ */
+function tokenFromPiAiRecord(rec, piAiProviderId) {
+  const ref = `llm-pi-ai:${piAiProviderId}`;
+  if (rec?.kind === 'api-key') {
+    const key = cleanSecret(rec.key);
+    return key ? { value: key, ref, source: 'dsh-pi-ai' } : null;
+  }
+  if (rec?.kind !== 'grant') return null;
+  const grant = rec.payload;
+  const access = cleanSecret(grant?.access);
+  if (!access) return null;
+  const accountId = cleanSecret(grant.accountId);
+  const refreshToken = cleanSecret(grant.refresh);
+  return {
+    value: access,
+    ref,
+    source: 'dsh-pi-ai',
+    ...(accountId ? { accountId } : {}),
+    ...(Number.isFinite(grant.expires) ? { expires: grant.expires } : {}),
+    ...(refreshToken ? { refreshToken } : {}),
+  };
+}
+
+/**
+ * Find the DSH sign-in of one of the provider's pi-ai routes ("Sign in with …" in DSH).
+ * Returns `{ value, source, ref, … }` or `null`.
+ */
+async function resolvePiAiSignIn(ctx, meta) {
+  if (!Array.isArray(meta.piAiProviderIds)) return null;
+  const creds = ctx?.get?.('credentials');
+  if (!creds || typeof creds.readRecord !== 'function') return null;
+  for (const piAiProviderId of meta.piAiProviderIds) {
+    let rec = null;
+    try {
+      rec = await creds.readRecord(`llm-pi-ai:${piAiProviderId}`);
+    } catch {
+      // Ignore if the record key format differs.
+    }
+    // A subscription-only source has nothing to show for an API key.
+    if (meta.oauthOnly && rec?.kind !== 'grant') continue;
+    const hit = tokenFromPiAiRecord(rec, piAiProviderId);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/**
  * Resolve the credential for a given quota provider ID.
- * Returns `{ value, source, ref?, extra? }` or `null`.
+ * Returns `{ value, source, ref?, accountId?, expires?, refreshToken?, origin? }` or `null`.
  */
 export async function resolveProviderCredential(ctx, providerId, { extraRefs = [] } = {}) {
   const meta = PROVIDER_BY_ID[providerId];
@@ -122,8 +175,12 @@ export async function resolveProviderCredential(ctx, providerId, { extraRefs = [
   if (Array.isArray(extraRefs)) {
     for (const ref of extraRefs) pushRef(ref);
   }
-  for (const ref of discoverPiAiApiKeyRefs(ctx, meta.piAiProviderIds)) {
-    pushRef(ref);
+  // A subscription-only source has no quota to show for an API key, so an `apiKeyEnv`
+  // configured for that route is not a credential of this source.
+  if (!meta.oauthOnly) {
+    for (const ref of discoverPiAiApiKeyRefs(ctx, meta.piAiProviderIds)) {
+      pushRef(ref);
+    }
   }
   if (Array.isArray(meta.credentialRefs)) {
     for (const ref of meta.credentialRefs) pushRef(ref);
@@ -135,6 +192,9 @@ export async function resolveProviderCredential(ctx, providerId, { extraRefs = [
       return hit;
     }
   }
+
+  const signIn = await resolvePiAiSignIn(ctx, meta);
+  if (signIn) return signIn;
 
   // Provider-specific ambient local auth files (read-only), split strictly by region origin
   if (providerId === 'zai-cn' || providerId === 'zai') {
@@ -166,27 +226,7 @@ export async function resolveProviderCredential(ctx, providerId, { extraRefs = [
   }
 
   if (providerId === 'codex') {
-    // 1. DSH pi-ai OAuth record via ctx.credentials.readRecord
-    const creds = ctx?.get?.('credentials');
-    if (creds && typeof creds.readRecord === 'function') {
-      try {
-        const rec = await creds.readRecord('llm-pi-ai:openai-codex');
-        const grant = rec?.kind === 'grant' ? rec.payload : null;
-        const tok = cleanSecret(grant?.access);
-        if (tok) {
-          return {
-            value: tok,
-            ref: 'llm-pi-ai:openai-codex',
-            source: 'dsh-pi-ai',
-            accountId: cleanSecret(grant?.accountId),
-            expires: grant?.expires,
-          };
-        }
-      } catch {
-        // Ignore if record key format differs.
-      }
-    }
-    // 2. Local ~/.codex/auth.json
+    // Local ~/.codex/auth.json
     const codexAuth = readJsonSmall(join(homedir(), '.codex', 'auth.json'));
     const tok = cleanSecret(codexAuth?.tokens?.access_token ?? codexAuth?.access_token);
     if (tok) {

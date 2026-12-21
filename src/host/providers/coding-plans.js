@@ -1,7 +1,8 @@
 /**
  * Direct subscription & balance adapters for official model providers:
- *   zai, kimi, anthropic, codex, minimax, deepseek, openrouter,
- *   siliconflow, commandcode, clinepass, ollama-cloud, openkodo.
+ *   zai, kimi, anthropic, codex, minimax, deepseek, openrouter, siliconflow,
+ *   commandcode, clinepass, ollama-cloud, openkodo, github-copilot, opencode-go,
+ *   mistral, xiaomi (+ token plan regions), huggingface, radius, vercel-ai-gateway.
  *
  * Pure parsers are exported for unit testing.
  */
@@ -9,6 +10,7 @@
 import {
   buildDeepSeekBalanceWindows,
   clampPercent,
+  formatScaledCurrency,
   normalizePercent,
   normalizeResetAt,
   parseScaledDecimal,
@@ -39,6 +41,25 @@ function makeTextWindow(id, label, text, resetsAt = '') {
 function num(v) {
   if (v === null || v === undefined || v === '' || typeof v === 'boolean') return NaN;
   return Number(v);
+}
+
+/** `12.5` or `"12.5"` → `$12.50`; `''` for anything that is not a finite amount. */
+function usdText(value) {
+  const n = num(value);
+  return Number.isFinite(n) ? `$${n.toFixed(2)}` : '';
+}
+
+/** `1500000` → `1.5M`, `12345` → `12.3K`, `850` → `850`: credit counts short enough for a ring chip. */
+function formatCompactCount(n) {
+  const abs = Math.abs(n);
+  const unit = abs >= 1e9 ? 1e9 : abs >= 1e6 ? 1e6 : abs >= 1e3 ? 1e3 : 1;
+  return String(Math.round((n / unit) * 10) / 10) + (unit === 1 ? '' : unit === 1e9 ? 'B' : unit === 1e6 ? 'M' : 'K');
+}
+
+/** `"2027-09-21 23:59:59"` (a provider's UTC stamp without a zone marker) → ISO. */
+function utcStampToIso(value) {
+  const m = String(value ?? '').trim().match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/);
+  return m ? `${m[1]}T${m[2]}Z` : '';
 }
 
 // ── Parsers ────────────────────────────────────────────────────────────────
@@ -341,7 +362,190 @@ export function parseClinePassResponse(data) {
   return windows.filter(Boolean);
 }
 
+/** OpenCode Go `GET /inference/go/v1/usage`: one meter per limit, `percent` is how much is used. */
+export function parseOpenCodeGoUsageResponse(data) {
+  const usage = data?.usage && typeof data.usage === 'object' ? data.usage : {};
+  const windows = [];
+  for (const [key, id, label] of [
+    ['rolling', '5h', '5小时额度'],
+    ['weekly', '7d', '周额度'],
+    ['monthly', 'monthly', '月额度'],
+  ]) {
+    const row = usage[key];
+    if (!row || typeof row !== 'object') continue;
+    const pct = num(row.percent);
+    if (Number.isFinite(pct)) windows.push(makePctWindow(id, label, pct, row.resetsAt));
+  }
+  return windows.filter(Boolean);
+}
+
+const COPILOT_QUOTAS = {
+  premium_interactions: ['premium', '高级请求'],
+  chat: ['chat', '对话'],
+  completions: ['completions', '代码补全'],
+};
+
+/**
+ * GitHub Copilot `GET /copilot_internal/user`: monthly meters keyed by quota id, each with the
+ * server-computed `percent_remaining`. Unlimited meters and meters the plan lacks are left out.
+ */
+export function parseGitHubCopilotUsageResponse(data) {
+  const snapshots = data?.quota_snapshots ?? data?.quotaSnapshots;
+  if (!snapshots || typeof snapshots !== 'object') return [];
+  const resetsAt = data?.quota_reset_date_utc ?? data?.quotaResetDateUtc ?? '';
+  const windows = [];
+  for (const [key, [id, label]] of Object.entries(COPILOT_QUOTAS)) {
+    const row = snapshots[key];
+    if (!row || typeof row !== 'object' || row.has_quota === false || row.unlimited === true) continue;
+    const remaining = num(row.percent_remaining ?? row.remainingPercentage);
+    if (!Number.isFinite(remaining)) continue;
+    const entitlement = num(row.entitlement ?? row.entitlementRequests);
+    const left = num(row.remaining ?? row.remainingRequests);
+    const ratio =
+      entitlement > 0 && Number.isFinite(left)
+        ? `${Math.max(0, Math.round(entitlement - left))} / ${formatCompactCount(entitlement)}`
+        : '';
+    windows.push(makePctWindow(id, label, 100 - remaining, resetsAt, ratio));
+  }
+  return windows.filter(Boolean);
+}
+
+/** Mistral `GET /v1/billing/budget`: `api_budget` is the billing period, `vibe_budget` may add `week` / `5h` windows. */
+const MISTRAL_WINDOW_SPECS = [
+  ['5h', '5h', '5小时额度'],
+  ['week', '7d', '周额度'],
+  ['month', 'monthly', '月额度'],
+];
+
+function mistralBudgetWindows(detail, product) {
+  // A null currency means no budget could be derived for this product.
+  if (!detail || typeof detail !== 'object' || detail.currency == null) return [];
+  // Windows arrive as the billing period first; shortest window first reads better in a ring list.
+  const byName = new Map(
+    (Array.isArray(detail.windows) ? detail.windows : []).map((window) => [
+      String(window?.name ?? '').toLowerCase(),
+      window,
+    ]),
+  );
+  const windows = [];
+  for (const [name, id, label] of MISTRAL_WINDOW_SPECS) {
+    const window = byName.size > 0 ? byName.get(name) : name === 'month' ? detail : null;
+    if (!window) continue;
+    const pct = num(window?.usage_percentage ?? window?.usagePercentage);
+    if (!Number.isFinite(pct)) continue;
+    const amount = num(window?.amount ?? window?.initial_budget);
+    const used = num(window?.used);
+    const win = makePctWindow(
+      `${product}-${id}`,
+      `${product === 'vibe' ? 'Vibe' : 'API'} ${label}`,
+      pct,
+      window?.resets_at ?? window?.reset_at,
+      amount > 0 && Number.isFinite(used) ? `${used.toFixed(2)} / ${amount.toFixed(2)}` : '',
+    );
+    if (win) windows.push(win);
+  }
+  return windows;
+}
+
+export function parseMistralBudgetResponse(data) {
+  return [
+    ...mistralBudgetWindows(data?.vibe_budget, 'vibe'),
+    ...mistralBudgetWindows(data?.api_budget, 'api'),
+  ];
+}
+
+/** Xiaomi MiMo `GET /v1/platform/token_plan`: one credit meter for the plan's billing period. */
+export function parseXiaomiTokenPlanResponse(data) {
+  const total = num(data?.quota?.total_credits);
+  const used = num(data?.quota?.used_credits);
+  if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(used)) return [];
+  const win = makePctWindow(
+    'credits',
+    '积分',
+    (used / total) * 100,
+    utcStampToIso(data?.period?.end_at),
+    `${formatCompactCount(used)} / ${formatCompactCount(total)}`,
+  );
+  return win ? [win] : [];
+}
+
+/** Xiaomi MiMo `GET /v1/platform/balance`: per-currency cash, gift and credit lines. */
+export function parseXiaomiBalanceResponse(data) {
+  const infos = Array.isArray(data?.balance_infos) ? data.balance_infos : [];
+  const multiCurrency = infos.length > 1;
+  const windows = [];
+  for (const info of infos) {
+    if (!info || typeof info !== 'object') continue;
+    const currency = info.currency === 'USD' ? 'USD' : 'CNY';
+    const suffix = multiCurrency ? `-${currency.toLowerCase()}` : '';
+    const prefix = multiCurrency ? `${currency} ` : '';
+    const lines = [
+      ['total', '总额', info.total_available],
+      ['balance', '余额', info.cash_balance],
+      ['bonus', '赠金', info.gift_balance],
+    ];
+    for (const [id, label, raw] of lines) {
+      const scaled = parseScaledDecimal(raw);
+      if (scaled === null) continue;
+      windows.push({ id: `${id}${suffix}`, label: `${prefix}${label}`, text: formatScaledCurrency(scaled, currency), resetsAt: '' });
+    }
+  }
+  return windows;
+}
+
+/** Hugging Face `GET /api/settings/billing/credits`: the remaining compute credit wallet, in USD. */
+export function parseHuggingFaceCreditsResponse(data) {
+  const balance = usdText(data?.balanceUsd);
+  const win = balance ? makeTextWindow('balance', '余额', balance) : null;
+  return win ? [win] : [];
+}
+
+/** Radius `GET /v1/organizations/{org}/billing`: the available balance is the authoritative one. */
+export function parseRadiusBillingResponse(data) {
+  const balance = usdText(data?.balance?.available);
+  const win = balance ? makeTextWindow('balance', '余额', balance) : null;
+  return win ? [win] : [];
+}
+
+/** Vercel AI Gateway `GET /v1/credits`: credit balance, plus Token Pass credit and its fixed 5-hour window. */
+export function parseVercelGatewayCreditsResponse(data) {
+  const pass = data?.token_pass && typeof data.token_pass === 'object' ? data.token_pass : null;
+  const limit = num(pass?.window?.limit);
+  const used = num(pass?.window?.used);
+  const five = pass && limit > 0 && Number.isFinite(used)
+    ? makePctWindow('5h', '5小时额度', (used / limit) * 100, pass.window.resets_at, `${used.toFixed(2)} / ${limit.toFixed(2)}`)
+    : null;
+  const passRemaining = pass ? makeTextWindow('pass', 'Token Pass', usdText(pass.remaining), pass.resets_at) : null;
+  const balance = makeTextWindow('balance', '余额', usdText(data?.balance));
+  return [five, passRemaining, balance].filter(Boolean);
+}
+
+/**
+ * The Radius organization a credential belongs to. Radius keys and access tokens are JWTs
+ * (`piga.<header>.<payload>.<signature>` or the three-segment form) whose payload carries
+ * `account_id`; the API has no `/me` to ask.
+ */
+export function radiusOrganizationId(credential) {
+  const parts = String(credential ?? '').split('.');
+  const payload = parts.length === 4 ? parts[2] : parts.length === 3 ? parts[1] : '';
+  if (!payload) return '';
+  try {
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    const id = typeof claims?.account_id === 'string' ? claims.account_id : '';
+    return /^org_[A-Za-z0-9_-]+$/.test(id) ? id : '';
+  } catch {
+    return '';
+  }
+}
+
 // ── Network Dispatch ───────────────────────────────────────────────────────
+
+/** Xiaomi MiMo Token Plan serves the same `token_plan` path from one host per region. */
+const XIAOMI_PLAN_HOSTS = {
+  'xiaomi-plan-cn': 'https://token-plan-cn.xiaomimimo.com',
+  'xiaomi-plan-sgp': 'https://token-plan-sgp.xiaomimimo.com',
+  'xiaomi-plan-ams': 'https://token-plan-ams.xiaomimimo.com',
+};
 
 async function tryUrls(urls, headers, parseFn, { signal, fetchImpl, authMessage = '' }) {
   let lastStatus = 0;
@@ -561,6 +765,103 @@ export async function queryDirectProvider(ctx, providerId, { signal, fetchImpl =
         ['https://api.openkodo.dev/api/plugin/usage'],
         bearer,
         (d) => parseClinePassResponse(d),
+        { signal, fetchImpl },
+      );
+      break;
+    }
+
+    case 'github-copilot': {
+      // A DSH sign-in keeps the long-lived GitHub token as the grant's refresh token; the access
+      // token beside it is Copilot's short-lived inference token, which this endpoint refuses.
+      result = await tryUrls(
+        ['https://api.github.com/copilot_internal/user'],
+        {
+          Authorization: `token ${cred.refreshToken || cred.value}`,
+          'User-Agent': 'GitHubCopilotChat/0.26.7',
+          'Editor-Version': 'vscode/1.96.2',
+          'Editor-Plugin-Version': 'copilot-chat/0.26.7',
+          'X-Github-Api-Version': '2025-04-01',
+        },
+        parseGitHubCopilotUsageResponse,
+        {
+          signal,
+          fetchImpl,
+          authMessage: 'GitHub 令牌无效：需要 GitHub OAuth 令牌（如 `gh auth token`），不支持个人访问令牌',
+        },
+      );
+      break;
+    }
+
+    case 'opencode-go': {
+      result = await tryUrls(
+        ['https://opencode.ai/inference/go/v1/usage'],
+        bearer,
+        parseOpenCodeGoUsageResponse,
+        { signal, fetchImpl, authMessage: '密钥无效，或该密钥没有 OpenCode Go 订阅' },
+      );
+      break;
+    }
+
+    case 'mistral': {
+      result = await tryUrls(
+        ['https://api.mistral.ai/v1/billing/budget'],
+        { 'x-api-key': cred.value },
+        parseMistralBudgetResponse,
+        { signal, fetchImpl, authMessage: 'API Key 无效，或没有查看预算的权限' },
+      );
+      break;
+    }
+
+    case 'xiaomi': {
+      result = await tryUrls(
+        ['https://api.xiaomimimo.com/v1/platform/balance'],
+        bearer,
+        parseXiaomiBalanceResponse,
+        { signal, fetchImpl },
+      );
+      break;
+    }
+
+    case 'xiaomi-plan-cn':
+    case 'xiaomi-plan-sgp':
+    case 'xiaomi-plan-ams': {
+      result = await tryUrls(
+        [`${XIAOMI_PLAN_HOSTS[providerId]}/v1/platform/token_plan`],
+        bearer,
+        parseXiaomiTokenPlanResponse,
+        { signal, fetchImpl },
+      );
+      break;
+    }
+
+    case 'huggingface': {
+      result = await tryUrls(
+        ['https://huggingface.co/api/settings/billing/credits'],
+        bearer,
+        parseHuggingFaceCreditsResponse,
+        { signal, fetchImpl, authMessage: 'Token 无效，或没有账单读取权限' },
+      );
+      break;
+    }
+
+    case 'radius': {
+      const orgId = radiusOrganizationId(cred.value);
+      result = orgId
+        ? await tryUrls(
+            [`https://radius.pi.dev/v1/organizations/${orgId}/billing`],
+            bearer,
+            parseRadiusBillingResponse,
+            { signal, fetchImpl },
+          )
+        : { ok: false, message: '无法从密钥中识别 Radius 组织' };
+      break;
+    }
+
+    case 'vercel-ai-gateway': {
+      result = await tryUrls(
+        ['https://ai-gateway.vercel.sh/v1/credits'],
+        bearer,
+        parseVercelGatewayCreditsResponse,
         { signal, fetchImpl },
       );
       break;
