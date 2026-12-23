@@ -154,6 +154,7 @@ else
   cp -R "$REPO_DIR/package.json" "$REPO_DIR/cordis.patch.yml" "$REPO_DIR/lib" "$REPO_DIR/src" "$TMP_STAGE/package/"
   cp -R "$REPO_DIR/locale" "$REPO_DIR/icon.svg" "$TMP_STAGE/package/"
   [ -f "$REPO_DIR/README.md" ] && cp "$REPO_DIR/README.md" "$TMP_STAGE/package/"
+  [ -f "$REPO_DIR/README.zh-CN.md" ] && cp "$REPO_DIR/README.zh-CN.md" "$TMP_STAGE/package/"
   [ -f "$REPO_DIR/LICENSE" ] && cp "$REPO_DIR/LICENSE" "$TMP_STAGE/package/"
   STAGED_TGZ="$TMP_STAGE/$PKG_SLUG.tgz"
   tar -czf "$STAGED_TGZ" -C "$TMP_STAGE" package

@@ -4,9 +4,19 @@
 
 面向 **DeepSeek Harness（DSH >= 0.3.0-rc.1）** 的原生「模型额度」插件，集中展示各数据源的订阅配额、积分与按量余额。
 
-- npm 包：`@paaa2stars/dsh-quota`
+- 版本发布：[GitHub Releases](https://github.com/paaa2stars/dsh-quota/releases)
 - 许可证：[MIT](LICENSE)
 - 问题反馈：[GitHub Issues](https://github.com/paaa2stars/dsh-quota/issues)
+
+## 界面预览
+
+**右下角浮窗、左侧栏与底部状态栏**
+
+![模型额度面板预览](assets/preview-panels-zh.png)
+
+**设置 → 模型额度**
+
+![设置 → 模型额度预览](assets/preview-settings-zh.png)
 
 ## 核心特性
 
@@ -23,21 +33,23 @@
 
 ## 安装
 
-### 从 npm 安装（推荐）
+### 从 GitHub 安装（推荐）
 
-在 DSH 插件管理器中搜索「模型额度」，或运行：
+直接使用 DSH CLI 安装：
 
 ```bash
-dsh plugin --profile desktop add @paaa2stars/dsh-quota
+dsh plugin --profile desktop add github:paaa2stars/dsh-quota
 ```
 
-如果使用其他 profile，将 `desktop` 替换为对应名称。安装完成后，在底栏选项菜单或「设置 → 模型额度」中选择显示位置并配置数据源。
+如果使用其他 profile，将 `desktop` 替换为对应名称。安装完成后重启 DeepSeek Harness，在底栏选项菜单或「设置 → 模型额度」中选择显示位置并配置数据源。
 
 ### 从源码安装
 
 零外部依赖，无本机绝对路径，克隆后直接运行：
 
 ```bash
+git clone https://github.com/paaa2stars/dsh-quota.git
+cd dsh-quota
 bash scripts/install.sh
 ```
 
@@ -126,10 +138,11 @@ bash scripts/uninstall.sh --purge-config
 npm run build
 npm test
 npm run check
+npm run previews
 npm pack --dry-run
 ```
 
-`npm run check` 会重新生成 `lib/`，执行语法检查和全部单元测试。发布资源包括中英文插件元数据、SVG 插件图标和 PNG 市场图标。
+`npm run check` 会重新生成 `lib/`，执行语法检查和全部单元测试。`npm run previews` 会基于真实前端组件与虚拟示例数据重新生成 `assets/` 中的中英文预览图。发布资源包括中英文插件元数据、SVG 插件图标和 PNG 市场图标。
 
 ## 文档
 

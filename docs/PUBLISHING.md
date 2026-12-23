@@ -17,7 +17,7 @@ npm pack --dry-run
 
 1. 将 `paaa2stars/dsh-quota` 设为 Public。
 2. 添加仓库简介和 `dsh-plugin` topic。
-3. 推送发布提交，并可选创建 `v0.4.0` tag 与 GitHub Release。
+3. 推送发布提交，并可选创建 `v<version>` tag 与 GitHub Release。
 
 ## 3. 发布 npm
 
@@ -29,7 +29,7 @@ npm publish --access public
 发布后确认 registry 的 `latest` 指向目标版本，并确认 tarball 可以下载。然后在干净 profile 中按明确版本安装：
 
 ```bash
-dsh plugin --profile <测试-profile> add @paaa2stars/dsh-quota@0.4.0
+dsh plugin --profile <测试-profile> add @paaa2stars/dsh-quota@<version>
 ```
 
 明确版本号可避免 pnpm 对刚发布版本的默认等待期。安装后检查浮窗、设置页、手动刷新和一次会话结束后的自动刷新。

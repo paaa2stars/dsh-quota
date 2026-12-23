@@ -60,7 +60,8 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test test/*.test.mjs",
-    "check": "node scripts/build.mjs && node --check lib/index.js && node --check lib/client.js && node --test test/*.test.mjs"
+    "check": "node scripts/build.mjs && node --check lib/index.js && node --check lib/client.js && node --test test/*.test.mjs",
+    "previews": "node scripts/render-previews.mjs"
   },
   "keywords": [
     "deepseek-harness",

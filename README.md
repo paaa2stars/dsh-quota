@@ -4,9 +4,19 @@ English | [简体中文](README.zh-CN.md)
 
 A native **Model quotas** plugin for **DeepSeek Harness (DSH >= 0.3.0-rc.1)** that displays subscription quotas, credits, and account balances from multiple AI providers in one always-visible interface.
 
-- npm package: `@paaa2stars/dsh-quota`
+- Releases: [GitHub Releases](https://github.com/paaa2stars/dsh-quota/releases)
 - License: [MIT](LICENSE)
 - Issues: [GitHub Issues](https://github.com/paaa2stars/dsh-quota/issues)
+
+## Preview
+
+**Floating panel, sidebar card & bottom status bar**
+
+![Model quotas panels preview](assets/preview-panels-en.png)
+
+**Settings → Model quotas**
+
+![Settings → Model quotas preview](assets/preview-settings-en.png)
 
 ## Key Features
 
@@ -23,21 +33,23 @@ A native **Model quotas** plugin for **DeepSeek Harness (DSH >= 0.3.0-rc.1)** th
 
 ## Installation
 
-### From npm (recommended)
+### From GitHub (recommended)
 
-Search for **Model quotas** in the DSH Plugin Manager, or run:
+Install directly with the DSH CLI:
 
 ```bash
-dsh plugin --profile desktop add @paaa2stars/dsh-quota
+dsh plugin --profile desktop add github:paaa2stars/dsh-quota
 ```
 
-Replace `desktop` with your profile name if needed. After installing, choose your preferred placement and configure data sources from the bottom bar menu or **Settings → Model quotas**.
+Replace `desktop` with your profile name if needed. Restart DeepSeek Harness after installation, then choose your preferred placement and configure data sources from the bottom bar menu or **Settings → Model quotas**.
 
 ### From source
 
 Zero external runtime dependencies and no hardcoded machine paths. Clone the repository and run:
 
 ```bash
+git clone https://github.com/paaa2stars/dsh-quota.git
+cd dsh-quota
 bash scripts/install.sh
 ```
 
@@ -126,10 +138,11 @@ Requires Node.js >= 20 with zero third-party runtime dependencies:
 npm run build
 npm test
 npm run check
+npm run previews
 npm pack --dry-run
 ```
 
-`npm run check` rebuilds `lib/`, runs syntax checks on both bundles, and executes the full unit test suite.
+`npm run check` rebuilds `lib/`, runs syntax checks on both bundles, and executes the full unit test suite. `npm run previews` regenerates the synthetic preview images in `assets/` directly from the real client components.
 
 ## Documentation
 

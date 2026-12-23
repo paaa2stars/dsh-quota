@@ -362,10 +362,29 @@ const CSS_TEXT = `
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 7px 9px;
+  gap: 4px;
+  padding: 6px 7px;
   cursor: pointer;
   user-select: none;
+}
+
+.dsh-q-sb-head .dsh-q-card-topbar-title {
+  gap: 2px;
+  font-size: 11.5px;
+}
+
+.dsh-q-sb-head .dsh-q-card-topbar-actions {
+  gap: 2px;
+}
+
+.dsh-q-sb-head .dsh-q-icon-btn {
+  width: 18px;
+  height: 18px;
+}
+
+.dsh-q-sb-head .dsh-q-seg-btn {
+  padding: 0 4.5px;
+  font-size: 10.5px;
 }
 
 .dsh-q-sb-head:hover {
