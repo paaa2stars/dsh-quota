@@ -9,6 +9,7 @@
  */
 
 import { createQuotaClientStore } from './api.js';
+import { attachLocaleService, t } from './i18n.js';
 import { ensureStyles } from './styles.js';
 import { QuotaNavIcon } from './rings.js';
 import {
@@ -25,6 +26,29 @@ export function createClientPlugin(React, ReactDOM) {
       const disposeStyles = ensureStyles();
       ctx.effect?.(() => disposeStyles);
 
+      let detachLocale = null;
+      const bindLocale = (service) => {
+        if (!service) return () => {};
+        detachLocale?.();
+        const off = attachLocaleService(service);
+        detachLocale = off;
+        return () => {
+          off();
+          if (detachLocale === off) detachLocale = null;
+        };
+      };
+      const initialLocale = ctx.get?.('locale') ?? ctx.locale;
+      if (initialLocale) {
+        const off = bindLocale(initialLocale);
+        ctx.effect?.(() => off);
+      }
+      ctx.inject?.(['locale'], (scope) => {
+        const service = scope?.locale ?? scope?.get?.('locale');
+        if (!service) return;
+        const off = bindLocale(service);
+        scope.effect?.(() => off);
+      });
+
       const store = createQuotaClientStore(ctx);
       const CornerWidget = createCornerWidgetComponent(React, store);
       const SidebarWidget = createSidebarWidgetComponent(React, ReactDOM, store);
@@ -32,6 +56,7 @@ export function createClientPlugin(React, ReactDOM) {
       const SettingsPage = createSettingsPanelComponent(React, store);
 
       ctx.inject(['slots'], (scope) => {
+        if (!scope?.slots) return;
         store.setSlots(scope.slots);
 
         // 1. Bottom-right collapsible floating card (active when placement === 'corner')
@@ -86,7 +111,7 @@ export function createClientPlugin(React, ReactDOM) {
               name: 'settings.section',
               id: 'quota',
               order: 13,
-              label: () => '模型额度',
+              label: () => t('pluginTitle'),
             },
             SettingsPage,
           ),

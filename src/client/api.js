@@ -1,6 +1,15 @@
 /**
- * Browser HTTP + SSE store & shared display helpers for `dsh-quota` ("模型额度").
+ * Browser HTTP + SSE store & shared display helpers for `dsh-quota` ("模型额度" / "Model quotas").
  */
+
+import {
+  isZhLocale,
+  localizeHostMessage,
+  localizeItemLabel,
+  localizeProviderLabel,
+  localizeProviderShortLabel,
+  t,
+} from './i18n.js';
 
 const API_BASE = 'dsh-quota/api';
 
@@ -69,6 +78,9 @@ export function windowKeyOf(itemId, winId) {
 }
 
 export function sourceBadgeOf(sourceId, fallbackLabel = '') {
+  if (!isZhLocale()) {
+    return localizeProviderShortLabel(sourceId, fallbackLabel || SOURCE_BADGE_MAP[sourceId] || sourceId || '');
+  }
   return SOURCE_BADGE_MAP[sourceId] || fallbackLabel || sourceId || '';
 }
 
@@ -86,9 +98,7 @@ export function shouldShowSourceBadge(sourceId, displayName, sourceBadge, hasAli
 export function displayNameOfItem(item, itemAliases, preferShort = false) {
   const alias = itemAliases && typeof itemAliases[item?.id] === 'string' ? itemAliases[item.id].trim() : '';
   if (alias) return alias;
-  return preferShort
-    ? item?.shortLabel || item?.groupLabel || ''
-    : item?.groupLabel || item?.shortLabel || '';
+  return localizeItemLabel(item, preferShort);
 }
 
 /** Reorder currently loaded items without dropping IDs whose source is loading or unavailable. */
@@ -140,7 +150,7 @@ export function formatCountdownClient(iso, nowMs = Date.now()) {
   const target = Date.parse(iso);
   if (!Number.isFinite(target)) return '';
   const diffMs = target - nowMs;
-  if (diffMs <= 0) return '即将重置';
+  if (diffMs <= 0) return t('resettingSoon');
   const totalMinutes = Math.ceil(diffMs / 60000);
   if (totalMinutes < 60) return `${totalMinutes}m`;
   const totalHours = Math.floor(totalMinutes / 60);
@@ -156,68 +166,116 @@ export function formatCountdownClient(iso, nowMs = Date.now()) {
 export function formatResetLabel(iso, nowMs = Date.now()) {
   const cd = formatCountdownClient(iso, nowMs);
   if (!cd) return '';
-  return cd === '即将重置' ? cd : `${cd} 后重置`;
+  return cd === t('resettingSoon') ? cd : t('resetsIn', { duration: cd });
 }
 
 export function formatRelativeTime(ts, nowMs = Date.now()) {
   if (!ts || !Number.isFinite(ts)) return '';
   const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
-  if (diffSec < 30) return '刚刚';
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m 前`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h 前`;
-  return `${Math.floor(diffSec / 86400)}d 前`;
+  if (diffSec < 30) return t('justNow');
+  if (diffSec < 3600) return t('minutesAgo', { n: Math.floor(diffSec / 60) });
+  if (diffSec < 86400) return t('hoursAgo', { n: Math.floor(diffSec / 3600) });
+  return t('daysAgo', { n: Math.floor(diffSec / 86400) });
+}
+
+function formatWindowLabel(win, { compact }) {
+  const zh = isZhLocale();
+  const id = String(win?.id || '').toLowerCase();
+  const label = String(win?.label || '').trim();
+  const lower = label.toLowerCase();
+
+  // Multi-currency prefix (e.g. "USD 总额" -> "USD Total", "CNY 余额" -> "CNY Balance")
+  const currencyMatch = label.match(/^(CNY|USD)\s+(.+)$/i);
+  const currencyPrefix = currencyMatch ? `${currencyMatch[1].toUpperCase()} ` : '';
+  const baseLabel = currencyMatch ? currencyMatch[2].trim() : label;
+  const baseLower = baseLabel.toLowerCase();
+
+  // Mistral product-prefixed windows (vibe-5h / vibe-7d / vibe-monthly / api-5h / api-7d / api-monthly)
+  const productMatch = id.match(/^(vibe|api)-(5h|7d|monthly)$/);
+  if (productMatch) {
+    const product = productMatch[1] === 'vibe' ? 'Vibe' : 'API';
+    const part = productMatch[2];
+    if (zh) {
+      const zhUnit = part === '5h' ? (compact ? '5小时' : '5小时额度') : part === '7d' ? '周额度' : '月额度';
+      return `${product} ${zhUnit}`;
+    }
+    const enUnit = part === '5h' ? '5h' : part === '7d' ? 'Weekly' : 'Monthly';
+    return `${product} ${enUnit}`;
+  }
+
+  if (id === '5h' || /^5\s*(h|hr|hrs|hour|hours|小时(?:额度)?)$/i.test(lower)) {
+    return zh ? (compact ? '5小时' : '5小时额度') : compact ? '5h' : '5-hour';
+  }
+  if (id === '7d' || /^(7\s*(d|day|days|天(?:额度)?)|weekly|week|周(?:额度)?)$/i.test(lower)) {
+    return zh ? '周额度' : 'Weekly';
+  }
+  if (id === '7d-sonnet' || /^sonnet\s*(7d|7天)$/i.test(lower)) {
+    return zh ? 'Sonnet 7天' : 'Sonnet 7d';
+  }
+  if (id === '7d-opus' || /^opus\s*(7d|7天)$/i.test(lower)) {
+    return zh ? 'Opus 7天' : 'Opus 7d';
+  }
+  if (id === 'monthly' || /^(monthly|month|月(?:度|额度)?)$/i.test(lower)) {
+    return zh ? '月额度' : 'Monthly';
+  }
+  if (id === 'total' || /^total-(cny|usd)$/.test(id) || /^(总额|总余额|total)$/i.test(baseLower)) {
+    return `${currencyPrefix}${zh ? '总额' : 'Total'}`;
+  }
+  if (id === 'balance' || /^balance-(cny|usd)$/.test(id) || /^(余额|balance)$/i.test(baseLower)) {
+    return `${currencyPrefix}${zh ? '余额' : 'Balance'}`;
+  }
+  if (id === 'bonus' || /^bonus-(cny|usd)$/.test(id) || /^(赠金|赠送|bonus|granted)$/i.test(baseLower)) {
+    return `${currencyPrefix}${zh ? '赠金' : 'Bonus'}`;
+  }
+  if (id === 'credits' || /^(credit|credits|积分)$/i.test(lower)) {
+    return zh ? '积分' : 'Credits';
+  }
+  if (id === 'premium' || /^(高级请求|premium(?:\s+requests)?)$/i.test(lower)) {
+    return zh ? '高级请求' : compact ? 'Premium' : 'Premium requests';
+  }
+  if (id === 'chat' || /^(对话|chat)$/i.test(lower)) {
+    return zh ? '对话' : 'Chat';
+  }
+  if (id === 'completions' || /^(代码补全|completions)$/i.test(lower)) {
+    return zh ? '代码补全' : 'Completions';
+  }
+  if (!zh) {
+    const winNum = label.match(/^窗口\s*(\d+)$/);
+    if (winNum) return `Window ${winNum[1]}`;
+  }
+  return label || id;
 }
 
 export function shortWindowTag(win) {
-  const id = String(win?.id || '').toLowerCase();
-  const label = String(win?.label || '').trim();
-  const lower = label.toLowerCase();
-  if (id === '5h' || /^5\s*(h|hr|hrs|hour|hours|小时(?:额度)?)$/i.test(lower)) return '5小时';
-  if (id === '7d' || /^(7\s*(d|day|days|天(?:额度)?)|weekly|week|周(?:额度)?)$/i.test(lower)) return '周额度';
-  if (id === 'monthly' || /^(monthly|month|月(?:度|额度)?)$/i.test(lower)) return '月额度';
-  if (id === 'total' || /^(总额|总余额|total)$/i.test(lower)) return '总额';
-  if (id === 'balance' || /^(余额|balance)$/i.test(lower)) return '余额';
-  if (id === 'bonus' || /^(赠金|赠送|bonus|granted)$/i.test(lower)) return '赠金';
-  if (id === 'credits' || /^(credit|credits|积分)$/i.test(lower)) return '积分';
-  return label || id;
+  return formatWindowLabel(win, { compact: true });
 }
 
 export function displayWindowLabel(win) {
-  const id = String(win?.id || '').toLowerCase();
-  const label = String(win?.label || '').trim();
-  const lower = label.toLowerCase();
-  if (id === '5h' || /^5\s*(h|hr|hrs|hour|hours|小时(?:额度)?)$/i.test(lower)) return '5小时额度';
-  if (id === '7d' || /^(7\s*(d|day|days|天(?:额度)?)|weekly|week|周(?:额度)?)$/i.test(lower)) return '周额度';
-  if (id === 'monthly' || /^(monthly|month|月(?:度|额度)?)$/i.test(lower)) return '月额度';
-  if (id === 'total' || /^(总额|总余额|total)$/i.test(lower)) return '总额';
-  if (id === 'balance' || /^(余额|balance)$/i.test(lower)) return '余额';
-  if (id === 'bonus' || /^(赠金|赠送|bonus|granted)$/i.test(lower)) return '赠金';
-  if (id === 'credits' || /^(credit|credits|积分)$/i.test(lower)) return '积分';
-  return label || id;
+  return formatWindowLabel(win, { compact: false });
 }
 
 export function describeCredentialBadge(cred) {
   if (!cred || !cred.configured) {
-    if (cred?.source === 'dsh-account-signed-out') return '未登录';
-    return '未配置';
+    if (cred?.source === 'dsh-account-signed-out') return t('credSignedOut');
+    return t('credNotConfigured');
   }
-  if (cred.source === 'local-pool') return '本地账号池';
-  if (cred.source === 'dsh-account') return 'DSH 账号登录';
+  if (cred.source === 'local-pool') return t('credLocalPool');
+  if (cred.source === 'dsh-account') return t('credDshAccount');
   const ref = typeof cred.ref === 'string' ? cred.ref.trim() : '';
   if (cred.isPluginManaged) {
-    return ref ? `独立凭据 · ${ref}` : '已配置独立凭据';
+    return ref ? t('credCustomWithRef', { ref }) : t('credCustom');
   }
   if (cred.source === 'env') {
-    return ref ? `环境变量 · ${ref}` : '环境变量';
+    return ref ? t('credEnvWithRef', { ref }) : t('credEnv');
   }
   if (cred.source === 'claude-settings') {
-    return ref ? `Claude 设置 · ${ref}` : '~/.claude/settings.json';
+    return ref ? t('credClaudeSettingsWithRef', { ref }) : '~/.claude/settings.json';
   }
   if (cred.source === 'claude-cli' || cred.source === 'codex-cli') {
-    return ref ? `本地登录 · ${ref}` : '本地登录';
+    return ref ? t('credLocalLoginWithRef', { ref }) : t('credLocalLogin');
   }
-  if (cred.source === 'dsh-pi-ai') return 'DSH 登录';
-  return ref ? `DSH 凭据 · ${ref}` : 'DSH 凭据';
+  if (cred.source === 'dsh-pi-ai') return t('credDshSignIn');
+  return ref ? t('credDshWithRef', { ref }) : t('credDsh');
 }
 
 export function parseRatioPercent(text) {
@@ -334,19 +392,23 @@ export function selectVisibleEntries(snap) {
         items.push({
           kind: 'item',
           sourceId: src.sourceId,
-          sourceLabel: src.label || src.sourceId,
+          sourceLabel: localizeProviderLabel(src.sourceId, src.label),
           sourceBadge,
           showBadge: shouldShowSourceBadge(src.sourceId, displayName, sourceBadge, hasAlias),
           displayName,
           displayShortName,
-          item: { ...item, windows: visibleWindows },
+          item: {
+            ...item,
+            ...(item.message ? { message: localizeHostMessage(item.message) } : {}),
+            windows: visibleWindows,
+          },
           isRefreshing,
           isStale: src.stale === true,
-          sourceMessage: src.message || '',
+          sourceMessage: localizeHostMessage(src.message || ''),
         });
       }
     } else if (src.status === 'error' || src.status === 'loading') {
-      const label = src.label || src.sourceId;
+      const label = localizeProviderLabel(src.sourceId, src.label);
       statusEntries.push({
         kind: 'status',
         sourceId: src.sourceId,
@@ -354,7 +416,7 @@ export function selectVisibleEntries(snap) {
         sourceBadge,
         showBadge: shouldShowSourceBadge(src.sourceId, label, sourceBadge, false),
         status: src.status,
-        message: src.message || '',
+        message: localizeHostMessage(src.message || ''),
         isRefreshing,
       });
     }

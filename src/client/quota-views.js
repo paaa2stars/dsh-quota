@@ -20,6 +20,7 @@ import {
   selectVisibleEntries,
   shortWindowTag,
 } from './api.js';
+import { localizeWindowText, t, useLocale } from './i18n.js';
 import {
   ChevronIcon,
   CloseIcon,
@@ -32,11 +33,13 @@ import {
   windowSubText,
 } from './rings.js';
 
-const PLACEMENT_OPTIONS = [
-  { id: 'sidebar', label: '侧栏' },
-  { id: 'bottom', label: '底栏' },
-  { id: 'corner', label: '浮窗' },
-];
+function getPlacementOptions() {
+  return [
+    { id: 'sidebar', label: t('placementSidebar') },
+    { id: 'bottom', label: t('placementBottom') },
+    { id: 'corner', label: t('placementCorner') },
+  ];
+}
 
 function useNowTick(intervalMs, React, active = true) {
   const [nowMs, setNowMs] = React.useState(() => Date.now());
@@ -53,8 +56,8 @@ function renderPlacementBar(React, currentPlacement, store) {
   const h = React.createElement;
   return h(
     'div',
-    { className: 'dsh-q-seg', role: 'group', 'aria-label': '显示位置' },
-    PLACEMENT_OPTIONS.map((opt) =>
+    { className: 'dsh-q-seg', role: 'group', 'aria-label': t('placementLabel') },
+    getPlacementOptions().map((opt) =>
       h(
         'button',
         {
@@ -80,7 +83,7 @@ function renderDisplayModeToggle(React, displayMode, store, { stopProp = false }
     {
       className: 'dsh-q-seg',
       role: 'group',
-      'aria-label': '显示方式',
+      'aria-label': t('displayModeLabel'),
       onClick: stopProp ? (e) => e.stopPropagation() : undefined,
     },
     h(
@@ -88,31 +91,31 @@ function renderDisplayModeToggle(React, displayMode, store, { stopProp = false }
       {
         type: 'button',
         className: 'dsh-q-seg-btn',
-        title: '显示剩余比例',
-        'aria-label': '显示剩余比例',
+        title: t('modeRemainingTooltip'),
+        'aria-label': t('modeRemainingTooltip'),
         'data-active': displayMode === 'remaining' ? 'true' : 'false',
         onClick: () => store.updateConfig({ displayMode: 'remaining' }).catch(() => {}),
       },
-      '剩余',
+      t('modeRemaining'),
     ),
     h(
       'button',
       {
         type: 'button',
         className: 'dsh-q-seg-btn',
-        title: '显示已用比例',
-        'aria-label': '显示已用比例',
+        title: t('modeUsedTooltip'),
+        'aria-label': t('modeUsedTooltip'),
         'data-active': displayMode === 'used' ? 'true' : 'false',
         onClick: () => store.updateConfig({ displayMode: 'used' }).catch(() => {}),
       },
-      '已用',
+      t('modeUsed'),
     ),
   );
 }
 
 function renderStatusCard(React, st, { compact, store }) {
   const h = React.createElement;
-  const refreshTitle = `刷新数据源：${st.sourceBadge || st.label}`;
+  const refreshTitle = t('refreshSourceTitle', { name: st.sourceBadge || st.label });
   return h(
     'div',
     { key: `st:${st.sourceId}`, className: compact ? 'dsh-q-item dsh-q-item-compact' : 'dsh-q-item' },
@@ -140,7 +143,7 @@ function renderStatusCard(React, st, { compact, store }) {
     h(
       'div',
       { className: st.status === 'error' ? 'dsh-q-error-text' : 'dsh-q-prov-desc' },
-      st.message || (st.status === 'loading' ? '查询中…' : '暂无数据'),
+      st.message || (st.status === 'loading' ? t('querying') : t('noData')),
     ),
   );
 }
@@ -154,7 +157,7 @@ function renderOverviewBody(
     return h(
       'div',
       { className: 'dsh-q-prov-desc', style: { padding: '6px 2px' } },
-      '暂无额度项。可点击上方齿轮进入「设置 → 模型额度」启用数据源。',
+      t('emptyOverviewHint'),
     );
   }
   return h(
@@ -181,6 +184,7 @@ export function createCornerWidgetComponent(React, store) {
   const h = React.createElement;
 
   return function CornerQuotaWidget() {
+    useLocale(React);
     const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
     const placement = snap.config?.placement || 'corner';
     const nowMs = useNowTick(30_000, React, placement === 'corner');
@@ -227,11 +231,11 @@ export function createCornerWidgetComponent(React, store) {
           {
             type: 'button',
             className: 'dsh-q-corner-pill',
-            title: '展开模型额度',
+            title: t('expandTitle'),
             onClick: () => store.updateConfig({ cornerCollapsed: false }).catch(() => {}),
           },
           anyRefreshing ? h('span', { className: 'dsh-q-dot-live' }) : null,
-          h('span', { style: { fontWeight: 600 } }, '模型额度'),
+          h('span', { style: { fontWeight: 600 } }, t('pluginTitle')),
           previewRings.length > 0
             ? h('span', { className: 'dsh-q-corner-pill-rings' }, ...previewRings)
             : null,
@@ -245,20 +249,20 @@ export function createCornerWidgetComponent(React, store) {
       { className: 'dsh-q-corner-wrap', 'data-testid': 'dsh-quota-corner' },
       h(
         'div',
-        { className: 'dsh-q-corner-card', role: 'region', 'aria-label': '模型额度总览' },
+        { className: 'dsh-q-corner-card', role: 'region', 'aria-label': t('overviewAria') },
         h(
           'div',
           { className: 'dsh-q-card-topbar' },
           h(
             'div',
             { className: 'dsh-q-card-topbar-title' },
-            h('span', null, '模型额度'),
+            h('span', null, t('pluginTitle')),
             h(
               'button',
               {
                 type: 'button',
                 className: 'dsh-q-icon-btn',
-                title: '打开设置',
+                title: t('openSettings'),
                 onClick: () => store.openSettings(),
               },
               GearIcon(React, 12.5),
@@ -273,7 +277,7 @@ export function createCornerWidgetComponent(React, store) {
               {
                 type: 'button',
                 className: 'dsh-q-icon-btn',
-                title: '刷新额度',
+                title: t('refreshQuotas'),
                 disabled: anyRefreshing,
                 onClick: () => store.refresh(undefined, true).catch(() => {}),
               },
@@ -284,7 +288,7 @@ export function createCornerWidgetComponent(React, store) {
               {
                 type: 'button',
                 className: 'dsh-q-icon-btn',
-                title: '收起',
+                title: t('collapse'),
                 onClick: () => store.updateConfig({ cornerCollapsed: true }).catch(() => {}),
               },
               ChevronIcon(React, 'down', 13),
@@ -317,6 +321,7 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
   const h = React.createElement;
 
   return function SidebarQuotaWidget({ wide = true } = {}) {
+    useLocale(React);
     const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
     const placement = snap.config?.placement || 'corner';
     const nowMs = useNowTick(30_000, React, placement === 'sidebar');
@@ -367,7 +372,7 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
             ref: triggerRef,
             type: 'button',
             className: 'dsh-q-sb-collapsed-btn',
-            title: '模型额度',
+            title: t('pluginTitle'),
             'aria-expanded': popoverOpen ? 'true' : 'false',
             onClick: () => setPopoverOpen((v) => !v),
           },
@@ -382,7 +387,7 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
                   className: 'dsh-q-popover',
                   style: { left: '56px', bottom: '16px' },
                   role: 'dialog',
-                  'aria-label': '模型额度总览',
+                  'aria-label': t('overviewAria'),
                 },
                 h(
                   'div',
@@ -390,13 +395,13 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
                   h(
                     'div',
                     { className: 'dsh-q-card-topbar-title' },
-                    h('span', null, '模型额度'),
+                    h('span', null, t('pluginTitle')),
                     h(
                       'button',
                       {
                         type: 'button',
                         className: 'dsh-q-icon-btn',
-                        title: '打开设置',
+                        title: t('openSettings'),
                         onClick: () => {
                           setPopoverOpen(false);
                           store.openSettings();
@@ -414,7 +419,7 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
                       {
                         type: 'button',
                         className: 'dsh-q-icon-btn',
-                        title: '刷新额度',
+                        title: t('refreshQuotas'),
                         disabled: anyRefreshing,
                         onClick: () => store.refresh(undefined, true).catch(() => {}),
                       },
@@ -425,7 +430,7 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
                       {
                         type: 'button',
                         className: 'dsh-q-icon-btn',
-                        title: '关闭',
+                        title: t('close'),
                         onClick: () => setPopoverOpen(false),
                       },
                       CloseIcon(React, 12),
@@ -465,13 +470,13 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
         h(
           'div',
           { className: 'dsh-q-card-topbar-title', style: { fontSize: '12px', gap: '4px' } },
-          h('span', null, '模型额度'),
+          h('span', null, t('pluginTitle')),
           h(
             'button',
             {
               type: 'button',
               className: 'dsh-q-icon-btn',
-              title: '打开设置',
+              title: t('openSettings'),
               onClick: (e) => {
                 e.stopPropagation();
                 store.openSettings();
@@ -492,7 +497,7 @@ export function createSidebarWidgetComponent(React, ReactDOM, store) {
             {
               type: 'button',
               className: 'dsh-q-icon-btn',
-              title: '刷新额度',
+              title: t('refreshQuotas'),
               disabled: anyRefreshing,
               onClick: (e) => {
                 e.stopPropagation();
@@ -538,6 +543,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
   const h = React.createElement;
 
   return function BottomQuotaBar() {
+    useLocale(React);
     const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
     const placement = snap.config?.placement || 'corner';
     const nowMs = useNowTick(30_000, React, placement === 'bottom');
@@ -688,7 +694,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
               className: 'dsh-q-single-popover',
               style: { left: `${selected.anchorLeft}px` },
               role: 'dialog',
-              'aria-label': '模型额度详情',
+              'aria-label': t('detailsAria'),
             },
             cardNode,
           ),
@@ -697,22 +703,22 @@ export function createBottomBarComponent(React, ReactDOM, store) {
       }
     }
 
-    // Quick options menu (triggered by `⋯` icon): 显示位置 + 显示方式
+    // Quick options menu (triggered by `⋯` icon): placement + display mode
     const quickMenu = menuOpen
       ? ReactDOM.createPortal(
           h(
             'div',
-            { ref: menuRef, className: 'dsh-q-bar-menu', role: 'dialog', 'aria-label': '显示选项' },
+            { ref: menuRef, className: 'dsh-q-bar-menu', role: 'dialog', 'aria-label': t('displayOptions') },
             h(
               'div',
               { className: 'dsh-q-bar-menu-row' },
-              h('span', { className: 'dsh-q-bar-menu-label' }, '显示位置'),
+              h('span', { className: 'dsh-q-bar-menu-label' }, t('placementLabel')),
               renderPlacementBar(React, 'bottom', store),
             ),
             h(
               'div',
               { className: 'dsh-q-bar-menu-row' },
-              h('span', { className: 'dsh-q-bar-menu-label' }, '显示方式'),
+              h('span', { className: 'dsh-q-bar-menu-label' }, t('displayModeLabel')),
               renderDisplayModeToggle(React, displayMode, store),
             ),
           ),
@@ -735,7 +741,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                 {
                   type: 'button',
                   className: 'dsh-q-bar-scroll-btn',
-                  title: '向左滚动',
+                  title: t('scrollLeft'),
                   onClick: () => scrollByDir(-1),
                 },
                 ChevronIcon(React, 'left', 12),
@@ -748,14 +754,14 @@ export function createBottomBarComponent(React, ReactDOM, store) {
               ? h(
                   'span',
                   { className: 'dsh-q-chip', style: { cursor: 'default' } },
-                  h('span', { className: 'dsh-q-chip-name' }, '模型额度'),
-                  h('span', { className: 'dsh-q-chip-tag' }, snap.status === 'loading' ? '加载中…' : '暂无额度项'),
+                  h('span', { className: 'dsh-q-chip-name' }, t('pluginTitle')),
+                  h('span', { className: 'dsh-q-chip-tag' }, snap.status === 'loading' ? t('loading') : t('noItems')),
                 )
               : [
                   ...items.map((entry, idx) => {
                     const chipTitle = `${entry.displayName}${
                       entry.showBadge && entry.sourceBadge ? ` · ${entry.sourceBadge}` : ''
-                    }（点击查看详情）${entry.isStale ? ' · 刷新失败，显示上次数据' : ''}`;
+                    }${t('clickForDetails')}${entry.isStale ? t('staleTooltipSuffix') : ''}`;
                     return h(
                       React.Fragment,
                       { key: entry.item.id },
@@ -771,7 +777,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                         },
                         entry.isRefreshing ? h('span', { className: 'dsh-q-dot-live' }) : null,
                         h('span', { className: 'dsh-q-chip-name' }, entry.displayShortName),
-                        entry.isStale ? h('span', { className: 'dsh-q-error-text' }, '刷新失败') : null,
+                        entry.isStale ? h('span', { className: 'dsh-q-error-text' }, t('refreshFailed')) : null,
                         ...(entry.item.windows || []).map((win) => {
                           const pct = displayPct(win, displayMode);
                           const level = healthLevelOfWindow(win);
@@ -779,9 +785,10 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                           const subText = windowSubText(win, nowMs, showRatio);
                           const resetLabel = formatResetLabel(win.resetsAt, nowMs);
                           if (pct === null) {
-                            const showTextTag =
-                              Boolean(tag) &&
-                              ((entry.item.windows || []).length > 1 || tag !== '余额');
+                            const isSimpleBalance =
+                              String(win.id || '').toLowerCase() === 'balance' &&
+                              (entry.item.windows || []).length === 1;
+                            const showTextTag = Boolean(tag) && !isSimpleBalance;
                             return h(
                               'span',
                               { key: win.id, className: 'dsh-q-chip-win' },
@@ -789,7 +796,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                                 'span',
                                 { className: 'dsh-q-chip-win-meta' },
                                 showTextTag ? h('span', { className: 'dsh-q-chip-win-tag' }, tag) : null,
-                                h('span', { className: 'dsh-q-chip-val' }, win.text || '—'),
+                                h('span', { className: 'dsh-q-chip-val' }, localizeWindowText(win.text) || '—'),
                                 // Text windows always show their value above, so only the countdown goes here.
                                 resetLabel
                                   ? h('span', { className: 'dsh-q-chip-win-reset' }, resetLabel)
@@ -838,7 +845,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                         h(
                           'span',
                           { className: st.status === 'error' ? 'dsh-q-error-text' : 'dsh-q-chip-tag' },
-                          st.status === 'loading' ? '…' : '异常',
+                          st.status === 'loading' ? '…' : t('statusErrorShort'),
                         ),
                       ),
                     ),
@@ -851,7 +858,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
                 {
                   type: 'button',
                   className: 'dsh-q-bar-scroll-btn',
-                  title: '向右滚动',
+                  title: t('scrollRight'),
                   onClick: () => scrollByDir(1),
                 },
                 ChevronIcon(React, 'right', 12),
@@ -869,7 +876,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
             {
               type: 'button',
               className: 'dsh-q-icon-btn',
-              title: '刷新额度',
+              title: t('refreshQuotas'),
               disabled: anyRefreshing,
               onClick: () => store.refresh(undefined, true).catch(() => {}),
             },
@@ -880,7 +887,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
             {
               type: 'button',
               className: 'dsh-q-icon-btn',
-              title: '显示选项',
+              title: t('displayOptions'),
               'aria-expanded': menuOpen ? 'true' : 'false',
               onClick: () => {
                 setSelected(null);
@@ -894,7 +901,7 @@ export function createBottomBarComponent(React, ReactDOM, store) {
             {
               type: 'button',
               className: 'dsh-q-icon-btn',
-              title: '打开设置',
+              title: t('openSettings'),
               onClick: () => {
                 setSelected(null);
                 setMenuOpen(false);

@@ -1,9 +1,11 @@
 # 更新日志
 
-## 未发布
+## 0.5.0 - 2026-12-23
 
 ### 新增
 
+- 新增完整英文 UI：接入 DSH 原生语言服务（`@deepseek-ai/dsh-client-locale`），浮窗、左侧栏、底部状态栏、独立设置页、设置导航标题、数据源说明、窗口标签、倒计时与状态提示均自动跟随 DSH 界面语言并在切换时实时生效。
+- 提供独立英文文档 [README.md](README.md) 与中文文档 [README.zh-CN.md](README.zh-CN.md)，并在顶部互相链接。
 - 新增「显示比例数值」开关（设置 → 模型额度 → 常规，默认关闭）：开启后具体用量（如 `0 / 12000`）或余额在所有位置常驻显示，并与重置倒计时并列，不再二选一；底部状态栏同步生效。
 - 新增数据源，覆盖 DSH 可添加且有额度接口的提供商：GitHub Copilot（本月高级请求）、OpenCode Go（5 小时 / 周 / 月）、Mistral（API 月度预算与 Vibe 额度）、小米 MiMo（账户余额，以及国内 / 新加坡 / 阿姆斯特丹三站 Token Plan 积分）、Hugging Face、Radius 和 Vercel AI Gateway（积分余额与 Token Pass 5 小时窗口）。
 - 复用 DSH 登录记录：在 DSH 里登录过的 Claude Pro / Max、Kimi Code、Codex / ChatGPT 和 GitHub Copilot 会被自动发现并刷新，不再只依赖本机 CLI 的登录文件。

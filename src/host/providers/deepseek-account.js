@@ -8,7 +8,7 @@
 
 import { buildDeepSeekBalanceWindows, parseScaledDecimal } from '../../shared/format.js';
 
-const ACCOUNT_CLIENT_VERSION = '0.4.0';
+const ACCOUNT_CLIENT_VERSION = '0.5.0';
 
 export function getDeepSeekAccountService(ctx) {
   try {

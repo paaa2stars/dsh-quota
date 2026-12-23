@@ -54,11 +54,18 @@ import { QuotaConfigStore } from '../src/host/store.js';
 import { QuotaManager } from '../src/host/manager.js';
 import { API_PREFIX, createApiHandler } from '../src/host/routes.js';
 import {
+  attachLocaleService,
+  localizeHostMessage,
+  localizeProviderMeta,
+  setLocaleOverride,
+} from '../src/client/i18n.js';
+import {
   createQuotaClientStore,
   describeCredentialBadge,
   displayNameOfItem,
   displayPct,
   displayWindowLabel,
+  formatRelativeTime,
   formatResetLabel,
   healthLevelOfWindow,
   mergeItemOrderPreservingMissing,
@@ -2085,6 +2092,16 @@ test('package metadata is ready for npm and DSH plugin manager display', () => {
   assert.equal(pkg.exports['./locale/*.json'], './locale/*.json');
   assert.ok(pkg.files.includes('icon.svg'));
   assert.ok(pkg.files.includes('locale/'));
+  assert.ok(pkg.files.includes('README.md'));
+  assert.ok(pkg.files.includes('README.zh-CN.md'));
+  assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-locale'));
+
+  const readmeEn = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const readmeZh = readFileSync(new URL('../README.zh-CN.md', import.meta.url), 'utf8');
+  assert.ok(readmeEn.includes('README.zh-CN.md'), 'English README should link to Chinese README');
+  assert.ok(readmeEn.includes('Model quotas'), 'English README should describe Model quotas');
+  assert.ok(readmeZh.includes('README.md'), 'Chinese README should link to English README');
+  assert.ok(readmeZh.includes('模型额度'), 'Chinese README should describe 模型额度');
 
   const en = JSON.parse(readFileSync(new URL('../locale/en.json', import.meta.url), 'utf8'));
   const zh = JSON.parse(readFileSync(new URL('../locale/zh.json', import.meta.url), 'utf8'));
@@ -2177,11 +2194,28 @@ test('built lib/client.js loads via window.__ModuleLoader__ and mounts all dsh-q
   });
 
   const slots = [];
+  let activeLang = 'en-US';
+  const localeSubscribers = new Set();
+  const mockLocale = {
+    getSnapshot: () => ({ active: activeLang }),
+    subscribe: (fn) => {
+      localeSubscribers.add(fn);
+      return () => localeSubscribers.delete(fn);
+    },
+    register: () => () => {},
+  };
   plugin.apply({
     effect(fn) {
       if (typeof fn === 'function') fn();
     },
+    get(key) {
+      return key === 'locale' ? mockLocale : undefined;
+    },
     inject(deps, cb) {
+      if (Array.isArray(deps) && deps.includes('locale')) {
+        cb({ locale: mockLocale, effect() {} });
+        return;
+      }
       cb({
         slots: {
           inject(_, fn) {
@@ -2199,8 +2233,16 @@ test('built lib/client.js loads via window.__ModuleLoader__ and mounts all dsh-q
   assert.ok(slots.some((s) => s.name === 'shell.overlay' && s.id === 'dsh-quota.corner'));
   assert.ok(slots.some((s) => s.name === 'sidebar.footer.action' && s.id === 'dsh-quota.sidebar'));
   assert.ok(slots.some((s) => s.name === 'shell.bottom' && s.id === 'dsh-quota.bar'));
-  assert.ok(slots.some((s) => s.name === 'settings.section' && s.id === 'quota'));
+  const settingsSlot = slots.find((s) => s.name === 'settings.section' && s.id === 'quota');
+  assert.ok(settingsSlot);
   assert.ok(slots.some((s) => s.name === 'settings.section.icon' && s.id === 'quota'));
+  assert.equal(settingsSlot.label(), 'Model quotas');
+  activeLang = 'zh-CN';
+  for (const fn of localeSubscribers) fn();
+  assert.equal(settingsSlot.label(), '模型额度');
+  activeLang = 'en';
+  for (const fn of localeSubscribers) fn();
+  assert.equal(settingsSlot.label(), 'Model quotas');
 });
 
 test('QuotaManager watches atomic agy-link pool.json replacements and broadcasts fresh quota immediately', async () => {
@@ -2972,5 +3014,230 @@ test('new sources query their provider with the credential DSH already holds', a
     assert.equal(opencode.message, '密钥无效，或该密钥没有 OpenCode Go 订阅');
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('English UI renders every placement, settings page, provider, window, and host error with zero Chinese leakage', () => {
+  const CJK = /[\u4e00-\u9fff]/;
+  const collectStrings = (node, out = []) => {
+    if (typeof node === 'string' || typeof node === 'number') {
+      out.push(String(node));
+      return out;
+    }
+    if (!node || typeof node !== 'object') return out;
+    for (const attr of ['title', 'aria-label', 'placeholder']) {
+      if (typeof node.props?.[attr] === 'string') out.push(node.props[attr]);
+    }
+    for (const child of node.children || []) collectStrings(child, out);
+    return out;
+  };
+  const assertNoChinese = (node, context) => {
+    const texts = collectStrings(node);
+    const leaked = texts.filter((s) => CJK.test(s));
+    assert.deepEqual(leaked, [], `${context} leaked Chinese strings: ${JSON.stringify(leaked)}`);
+  };
+
+  let activeLocale = 'en-US';
+  const listeners = new Set();
+  const detach = attachLocaleService({
+    getSnapshot: () => ({ active: activeLocale }),
+    subscribe: (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    register: () => () => {},
+  });
+  const prevDoc = globalThis.document;
+  globalThis.document = { body: {} };
+
+  try {
+    // 1. Every catalog provider has English label, shortLabel, and description without CJK
+    for (const meta of PROVIDER_CATALOG) {
+      const en = localizeProviderMeta(meta);
+      assert.ok(en.label && !CJK.test(en.label), `provider ${meta.id} label: ${en.label}`);
+      assert.ok(en.shortLabel && !CJK.test(en.shortLabel), `provider ${meta.id} shortLabel: ${en.shortLabel}`);
+      assert.ok(en.description && !CJK.test(en.description), `provider ${meta.id} desc: ${en.description}`);
+      assert.equal(sourceBadgeOf(meta.id), en.shortLabel);
+    }
+
+    // 2. Window labels, countdowns, relative time, credential badges, and host messages in English
+    const nowMs = Date.parse('2026-12-23T10:00:00Z');
+    const in2h = new Date(nowMs + 2 * 3600_000).toISOString();
+    assert.equal(shortWindowTag({ id: '5h', label: '5小时额度' }), '5h');
+    assert.equal(displayWindowLabel({ id: '5h', label: '5小时额度' }), '5-hour');
+    assert.equal(displayWindowLabel({ id: '7d', label: '周额度' }), 'Weekly');
+    assert.equal(displayWindowLabel({ id: 'monthly', label: '月额度' }), 'Monthly');
+    assert.equal(displayWindowLabel({ id: 'total-usd', label: 'USD 总额' }), 'USD Total');
+    assert.equal(displayWindowLabel({ id: 'balance', label: '余额' }), 'Balance');
+    assert.equal(displayWindowLabel({ id: 'bonus', label: '赠金' }), 'Bonus');
+    assert.equal(displayWindowLabel({ id: 'credits', label: '积分' }), 'Credits');
+    assert.equal(displayWindowLabel({ id: 'premium', label: '高级请求' }), 'Premium requests');
+    assert.equal(displayWindowLabel({ id: 'vibe-5h', label: 'Vibe 5小时额度' }), 'Vibe 5h');
+    assert.equal(displayWindowLabel({ id: 'api-monthly', label: 'API 月额度' }), 'API Monthly');
+    assert.equal(displayWindowLabel({ id: 'w1', label: '窗口 1' }), 'Window 1');
+    assert.equal(formatResetLabel(in2h, nowMs), 'Resets in 2h');
+    assert.equal(formatResetLabel(new Date(nowMs - 1000).toISOString(), nowMs), 'Resetting soon');
+    assert.equal(formatRelativeTime(nowMs - 5000, nowMs), 'Just now');
+    assert.equal(formatRelativeTime(nowMs - 5 * 60_000, nowMs), '5m ago');
+    assert.equal(describeCredentialBadge({ configured: false, source: 'dsh-account-signed-out' }), 'Signed out');
+    assert.equal(describeCredentialBadge({ configured: false }), 'Not configured');
+    assert.equal(describeCredentialBadge({ configured: true, source: 'dsh-pi-ai' }), 'DSH sign-in');
+    assert.equal(
+      describeCredentialBadge({ configured: true, source: 'store', ref: 'ZAI_API_KEY', isPluginManaged: false }),
+      'DSH · ZAI_API_KEY',
+    );
+    assert.equal(
+      describeCredentialBadge({ configured: true, source: 'store', ref: 'DSH_QUOTA_ZAI_KEY', isPluginManaged: true }),
+      'Custom · DSH_QUOTA_ZAI_KEY',
+    );
+    assert.equal(localizeHostMessage('请求超时'), 'Request timed out');
+    assert.equal(localizeHostMessage('凭据认证失败 (HTTP 401)'), 'Credential authentication failed (HTTP 401)');
+    assert.equal(localizeHostMessage('拒绝重定向 (HTTP 302)'), 'Redirect rejected (HTTP 302)');
+    assert.equal(localizeHostMessage('未配置凭据 (MAGPIE_GATEWAY_KEY)'), 'Credential not configured (MAGPIE_GATEWAY_KEY)');
+    assert.equal(localizeHostMessage('Antigravity 登录已过期，请重新登录'), 'Antigravity sign-in expired. Please sign in again.');
+
+    // 3. Render every placement + settings page with rich Chinese host payload and assert zero CJK leakage
+    const mockReactDOM = { createPortal: (node) => node };
+    const makeStore = (placement, overrides = {}) => ({
+      subscribe: () => () => {},
+      getSnapshot: () => ({
+        status: 'ready',
+        saving: false,
+        error: '网络请求失败',
+        config: {
+          placement,
+          displayMode: 'remaining',
+          showRatio: true,
+          cornerCollapsed: false,
+          sidebarCollapsed: false,
+          autoRefreshOnTurnEnd: true,
+          refreshIntervalMinutes: 15,
+          hiddenItemIds: [],
+          hiddenWindowKeys: [],
+          itemOrder: [],
+          itemAliases: {},
+          providers: { 'agy-link': { enabled: true }, 'zai-cn': { enabled: true }, 'deepseek-account': { enabled: true } },
+          ...overrides,
+        },
+        sources: [
+          {
+            sourceId: 'agy-link',
+            label: 'Antigravity',
+            status: 'ok',
+            fetchedAt: nowMs - 10_000,
+            items: [
+              {
+                id: 'agy-link:a1:google',
+                provider: 'antigravity',
+                groupLabel: 'Gemini (账号 1)',
+                shortLabel: 'Gemini (账号 1)',
+                status: 'error',
+                message: 'Antigravity 登录已过期，请重新登录',
+                windows: [{ id: '5h', label: '5小时额度', usedPercent: 25, remainingPercent: 75, resetsAt: in2h }],
+              },
+            ],
+          },
+          {
+            sourceId: 'zai-cn',
+            label: '智谱 GLM（国内）',
+            status: 'error',
+            stale: true,
+            message: '请求超时',
+            fetchedAt: nowMs - 120_000,
+            items: [
+              {
+                id: 'zai-cn:default',
+                provider: 'zai-cn',
+                groupLabel: '智谱 GLM（国内）',
+                shortLabel: '智谱 GLM',
+                status: 'ok',
+                windows: [
+                  { id: '5h', label: '5小时额度', usedPercent: 10, remainingPercent: 90, text: '100 / 1000', resetsAt: in2h },
+                  { id: 'balance', label: '余额', text: '无限', resetsAt: '' },
+                ],
+              },
+            ],
+          },
+          {
+            sourceId: 'deepseek-account',
+            label: 'DeepSeek 账号',
+            status: 'error',
+            message: '请先在 DSH 中登录 DeepSeek 账号',
+            fetchedAt: nowMs,
+            items: [],
+          },
+        ],
+        providers: PROVIDER_CATALOG.map((p) => ({
+          ...p,
+          enabled: p.id === 'agy-link' || p.id === 'zai-cn' || p.id === 'deepseek-account',
+          baseUrl: '',
+          credential: p.id === 'agy-link'
+            ? { configured: true, source: 'local-pool', ref: '', isPluginManaged: false }
+            : p.id === 'zai-cn'
+              ? { configured: true, source: 'store', ref: 'DSH_QUOTA_ZAI_CN_KEY', isPluginManaged: true }
+              : { configured: false, source: 'none', ref: '', isPluginManaged: false },
+        })),
+        refreshingIds: [],
+      }),
+      load: async () => {},
+      refresh: async () => {},
+      updateConfig: async () => {},
+      saveCredential: async () => {},
+      openSettings: () => {},
+    });
+
+    const CornerExpanded = createCornerWidgetComponent(makeMockReact(), makeStore('corner'));
+    const cornerExpandedTree = CornerExpanded();
+    assertNoChinese(cornerExpandedTree, 'Corner expanded');
+    assert.ok(collectStrings(cornerExpandedTree).includes('Model quotas'));
+    assert.ok(collectStrings(cornerExpandedTree).includes('Remaining'));
+    assert.ok(collectStrings(cornerExpandedTree).includes('Used'));
+    assert.ok(collectStrings(cornerExpandedTree).includes('Sidebar'));
+    assert.ok(collectStrings(cornerExpandedTree).includes('Bottom'));
+    assert.ok(collectStrings(cornerExpandedTree).includes('Floating'));
+    assert.ok(collectStrings(cornerExpandedTree).includes('Gemini (Account 1)'));
+    assert.ok(collectStrings(cornerExpandedTree).includes('Unlimited'));
+
+    const CornerCollapsed = createCornerWidgetComponent(makeMockReact(), makeStore('corner', { cornerCollapsed: true }));
+    assertNoChinese(CornerCollapsed(), 'Corner collapsed');
+
+    const SidebarWide = createSidebarWidgetComponent(makeMockReact(), mockReactDOM, makeStore('sidebar'));
+    assertNoChinese(SidebarWide({ wide: true }), 'Sidebar wide');
+
+    const SidebarNarrow = createSidebarWidgetComponent(makeMockReact([nowMs, true]), mockReactDOM, makeStore('sidebar'));
+    assertNoChinese(SidebarNarrow({ wide: false }), 'Sidebar narrow popover');
+
+    const BottomBar = createBottomBarComponent(
+      makeMockReact([nowMs, { key: 'zai-cn:default', anchorLeft: 20 }, true, { left: true, right: true }]),
+      mockReactDOM,
+      makeStore('bottom'),
+    );
+    assertNoChinese(BottomBar(), 'Bottom bar with detail popover & quick menu');
+
+    // Settings page: showAllItems=true, showAllProviders=true, editingId='zai-cn', editingAliasId='zai-cn:default'
+    const SettingsEn = createSettingsPanelComponent(
+      makeMockReact([true, true, 'zai-cn', '', '', 'zai-cn:default', '', nowMs]),
+      makeStore('corner'),
+    );
+    const settingsTree = SettingsEn();
+    assertNoChinese(settingsTree, 'Settings page (all expanded + editing)');
+    const settingsText = collectStrings(settingsTree);
+    assert.ok(settingsText.includes('General'));
+    assert.ok(settingsText.includes('Quota items'));
+    assert.ok(settingsText.includes('Data sources'));
+    assert.ok(settingsText.includes('Show usage values'));
+    assert.ok(settingsText.includes('Refresh quotas'));
+    assert.ok(settingsText.includes('Clear custom credential'));
+
+    // 4. Switching DSH locale to zh-CN flips copy back to Chinese live
+    activeLocale = 'zh-CN';
+    for (const fn of listeners) fn();
+    assert.equal(displayWindowLabel({ id: '5h', label: '5 hours' }), '5小时额度');
+    assert.equal(formatResetLabel(in2h, nowMs), '2h 后重置');
+    assert.ok(collectStrings(CornerExpanded()).includes('模型额度'));
+  } finally {
+    detach();
+    setLocaleOverride(null);
+    globalThis.document = prevDoc;
   }
 });

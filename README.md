@@ -1,125 +1,126 @@
-# dsh-quota（模型额度）
+# dsh-quota (Model quotas)
 
-面向 **DeepSeek Harness（DSH >= 0.3.0-rc.1）** 的原生「模型额度」插件，集中展示各数据源的订阅配额、积分与按量余额。
+English | [简体中文](README.zh-CN.md)
 
-**English:** Model quotas displays AI subscription quotas, credits, and account balances in a floating panel, sidebar, or bottom bar. It discovers credentials already configured in DSH or supported local CLI tools, refreshes quotas after each agent turn, and provides per-source controls under **Settings → 模型额度 (Model quotas)**. See [Data and privacy](#数据与隐私) for local file access and network behavior.
+A native **Model quotas** plugin for **DeepSeek Harness (DSH >= 0.3.0-rc.1)** that displays subscription quotas, credits, and account balances from multiple AI providers in one always-visible interface.
 
-- npm 包：`@paaa2stars/dsh-quota`
-- 许可证：[MIT](LICENSE)
-- 问题反馈：[GitHub Issues](https://github.com/paaa2stars/dsh-quota/issues)
+- npm package: `@paaa2stars/dsh-quota`
+- License: [MIT](LICENSE)
+- Issues: [GitHub Issues](https://github.com/paaa2stars/dsh-quota/issues)
 
-## 核心特性
+## Key Features
 
-- **三种常驻位置自由切换**（在卡片底栏、底栏选项菜单或「设置 → 模型额度」中切换）：
-  1. **右下角浮窗**（默认）：收起为紧凑圆环胶囊（优先展示最告急窗口），展开一览全部额度与重置倒计时；
-  2. **左侧栏**：挂在左侧栏底部，零遮挡对话与输入框（窄侧栏自动切换为弹出面板）；
-  3. **底部状态栏**：支持鼠标滚轮横向滚动与溢出滚动箭头，点击单项即可展开详情卡片。
-- **三色环形进度条 + 逐窗口独立展示**：5小时 / 周 / 月 / 积分每个窗口均有独立 SVG 圆环（充裕绿 / 偏低琥珀 / 告急红），支持切换「剩余 / 已用」比例；可开启「显示比例数值」让具体用量（如 `0 / 12000`）与重置倒计时并列常驻显示，三种位置表现一致。
-- **精细化管理**：在独立设置页「设置 → 模型额度」中可逐项勾选额度项与窗口、内联编辑别名、调整排序并实时预览。
-- **会话完成后自动刷新**：监听 DSH `agent/status`（`running -> idle`），仅刷新本轮实际使用模型对应的数据源，并通过 SSE 实时同步界面。
-- **多数据源开箱即用**：自动发现 Antigravity、Magpie 网关、DeepSeek 账号（DSH 原生登录态，支持总额 / 余额 / 赠金）、DeepSeek API、智谱 GLM（国内）/ Z.ai（海外）、Kimi Code、Moonshot 余额（国内 / 海外）、Claude Pro / Max、Codex / ChatGPT、GitHub Copilot、OpenCode Go、Mistral、MiniMax（国内 / 海外）、小米 MiMo（余额与 Token Plan）、OpenRouter、SiliconFlow、CommandCode、Cline Pass、Ollama Cloud、OpenKodo、Hugging Face、Radius、Vercel AI Gateway，密钥安全存放在 DSH 凭据库中。
-- **无缝向后兼容**：从旧版 `dsh-model-quota` 升级时自动兼容旧配置文件（`~/.dsh/storages/model-quota.json`）与旧凭据前缀（`DSH_MODEL_QUOTA_*`）。
+- **Three switchable placements** (switch anytime from the card footer, bottom bar menu, or **Settings → Model quotas**):
+  1. **Floating** (default): Collapses into a compact ring pill highlighting the most urgent windows; expands to show all quotas and reset countdowns.
+  2. **Sidebar**: Docks at the bottom of the left sidebar without covering chats or the composer (automatically switches to a popover when the sidebar is narrow).
+  3. **Bottom**: Horizontally scrollable bottom status bar with mouse-wheel scrolling and overflow arrows; click any chip to open its detail card.
+- **Three-tier circular ring gauges & per-window views**: Dedicated SVG rings for 5-hour / weekly / monthly / credit windows (emerald / amber / red), switchable between **Remaining** and **Used** modes. Enable **Show usage values** to keep exact usage (such as `0 / 12000`) visible alongside reset countdowns consistently across all three placements.
+- **Fine-grained controls**: Under **Settings → Model quotas**, toggle individual quota items and windows, edit aliases inline, reorder items with live previews, and configure refresh intervals.
+- **Full English & Chinese UI**: Automatically follows the DeepSeek Harness interface language (`@deepseek-ai/dsh-client-locale`) and updates live without reloading.
+- **Automatic post-turn refresh**: Listens to DSH `agent/status` (`running -> idle`), refreshes only the data source matching the model used in that turn, and pushes live updates over SSE.
+- **Zero-config multi-provider support**: Automatically discovers Antigravity, Magpie Gateway, DeepSeek Account (native DSH sign-in with total / cash / bonus balances), DeepSeek API, Zhipu GLM (CN) / Z.ai (Global), Kimi Code, Moonshot Balance (CN / Global), Claude Pro / Max, Codex / ChatGPT, GitHub Copilot, OpenCode Go, Mistral, MiniMax (CN / Global), Xiaomi MiMo (balance & Token Plan), OpenRouter, SiliconFlow, CommandCode, Cline Pass, Ollama Cloud, OpenKodo, Hugging Face, Radius, and Vercel AI Gateway. Custom keys are stored safely in DSH's credential store.
+- **Seamless backward compatibility**: Automatically migrates legacy config (`~/.dsh/storages/model-quota.json`) and credential prefixes (`DSH_MODEL_QUOTA_*`) when upgrading from `dsh-model-quota`.
 
-## 安装
+## Installation
 
-### 从 npm 安装（推荐）
+### From npm (recommended)
 
-在 DSH 插件管理器中搜索「模型额度」，或运行：
+Search for **Model quotas** in the DSH Plugin Manager, or run:
 
 ```bash
 dsh plugin --profile desktop add @paaa2stars/dsh-quota
 ```
 
-如果使用其他 profile，将 `desktop` 替换为对应名称。安装完成后，在底栏选项菜单或「设置 → 模型额度」中选择显示位置并配置数据源。
+Replace `desktop` with your profile name if needed. After installing, choose your preferred placement and configure data sources from the bottom bar menu or **Settings → Model quotas**.
 
-### 从源码安装
+### From source
 
-零外部依赖，无本机绝对路径，克隆后直接运行：
+Zero external runtime dependencies and no hardcoded machine paths. Clone the repository and run:
 
 ```bash
 bash scripts/install.sh
 ```
 
-可选参数：
+Optional flags:
 
 ```bash
 bash scripts/install.sh --profile desktop
 bash scripts/install.sh --dry-run
 ```
 
-安装完成后重启 DeepSeek Harness 即可生效。
+Restart DeepSeek Harness after installation.
 
-源码安装脚本会自动移除更名前的 `dsh-quota` 和更早的 `dsh-model-quota`，同时保留现有配置与凭据。
+The source installer automatically removes older local installations of `dsh-quota` and `dsh-model-quota` while preserving your existing configuration and credentials.
 
-## 数据源与凭据
+## Data Sources & Credentials
 
-支持 Antigravity、Magpie 网关、DeepSeek 账号、DeepSeek API、智谱 GLM（国内）/ Z.ai（海外）、Kimi Code、Moonshot（国内 / 海外）、Claude Pro / Max、Codex / ChatGPT、GitHub Copilot、OpenCode Go、Mistral、MiniMax（国内 / 海外）、小米 MiMo（余额，以及国内 / 新加坡 / 阿姆斯特丹三站的 Token Plan）、OpenRouter、SiliconFlow、CommandCode、Cline Pass、Ollama Cloud、OpenKodo、Hugging Face、Radius 和 Vercel AI Gateway。
+Supported sources: Antigravity, Magpie Gateway, DeepSeek Account, DeepSeek API, Zhipu GLM (CN) / Z.ai (Global), Kimi Code, Moonshot (CN / Global), Claude Pro / Max, Codex / ChatGPT, GitHub Copilot, OpenCode Go, Mistral, MiniMax (CN / Global), Xiaomi MiMo (account balance plus Token Plan for China, Singapore, and Amsterdam regions), OpenRouter, SiliconFlow, CommandCode, Cline Pass, Ollama Cloud, OpenKodo, Hugging Face, Radius, and Vercel AI Gateway.
 
-- 优先自动发现 DSH 凭据库、已有模型供应商配置、环境变量及支持的本机 CLI 登录态。
-- 在 DSH 里登录过的 Claude Pro / Max、Kimi Code、Codex / ChatGPT、GitHub Copilot 会直接复用 DSH 的登录记录，不需要再配置密钥。
-- 在「设置 → 模型额度」中，可以为支持的数据源保存独立凭据；独立凭据写入 DSH 凭据库，而不是插件配置文件。
-- 界面只显示命中的凭据变量名或来源，不显示密钥值或脱敏密钥串。
-- 每个数据源都可以单独停用，也可以逐项选择额度窗口、别名、顺序和刷新间隔。
+- Automatically discovers credentials from DSH's credential store, configured model providers, environment variables, and supported local CLI logins.
+- Existing DSH sign-ins for Claude Pro / Max, Kimi Code, Codex / ChatGPT, and GitHub Copilot are reused automatically—no extra key setup required.
+- Under **Settings → Model quotas**, you can save a custom credential per supported source; custom credentials are stored in DSH's credential store rather than the plugin config file.
+- The UI displays only the matched credential variable name or source—never raw secrets or masked key strings.
+- Each data source can be enabled or disabled independently, with per-item window selection, aliases, ordering, and refresh intervals.
 
-DSH 里可以添加、但服务商没有提供额度或余额接口的提供商（例如 OpenAI API、Azure OpenAI、Amazon Bedrock、Gemini API Key、xAI、Groq、Cerebras、NVIDIA NIM、Ant Ling）无法作为数据源；Qwen Token Plan 的额度需要千问平台登录态才能查询，DSH 配置的套餐密钥查不到，暂不支持。
+Providers that can be added in DSH without an official quota or balance API (such as OpenAI API, Azure OpenAI, Amazon Bedrock, Gemini API Key, xAI, Groq, Cerebras, NVIDIA NIM, and Ant Ling) cannot be queried as quota sources. Qwen Token Plan quotas require a Qwen web login session rather than the plan API key stored in DSH, and are not currently supported.
 
-## 数据与隐私
+## Data and Privacy
 
-### 本地读取
+### Local file access
 
-仅在对应数据源可用或启用时，插件会读取以下配置或登录文件：
+Only when the corresponding data source is available or enabled, the plugin reads the following local configuration or login files in read-only mode:
 
-| 文件或服务 | 用途 |
+| File or service | Purpose |
 | --- | --- |
-| DSH 凭据库与模型供应商配置 | 发现已有凭据引用、网关地址、DeepSeek 登录态，以及各模型供应商在 DSH 中的登录记录（`llm-pi-ai:<提供商>`） |
-| `$DSH_HOME/agy-accounts/pool.json` | 读取 Antigravity 账号池的额度快照 |
-| `$DSH_HOME/plugins/dsh-magpie-connector/settings.json` | 发现 Magpie 网关地址与凭据变量名 |
-| `~/.claude/settings.json` | 发现匹配智谱 GLM 或 Z.ai 区域的 Claude 兼容配置 |
-| `~/.claude/.credentials.json` | 发现 Claude Pro / Max 登录态 |
-| `~/.codex/auth.json` | 发现 Codex / ChatGPT 登录态 |
+| DSH credential store & model provider config | Discover credential references, gateway URLs, DeepSeek account state, and DSH provider sign-in records (`llm-pi-ai:<provider>`) |
+| `$DSH_HOME/agy-accounts/pool.json` | Read Antigravity account pool quota snapshots |
+| `$DSH_HOME/plugins/dsh-magpie-connector/settings.json` | Discover Magpie gateway URL and credential variable name |
+| `~/.claude/settings.json` | Discover Claude-compatible settings matching Zhipu GLM or Z.ai regions |
+| `~/.claude/.credentials.json` | Discover local Claude Pro / Max login state |
+| `~/.codex/auth.json` | Discover local Codex / ChatGPT login state |
 
-插件设置以原子写入保存在 `$DSH_HOME/storages/quota.json`，升级时会读取旧的 `model-quota.json`。配置文件中不写入原始 API Key、Token 或 Cookie。
+Plugin settings are saved atomically to `$DSH_HOME/storages/quota.json` (migrating from legacy `model-quota.json` when upgrading). Raw API keys, tokens, and cookies are never written to the plugin configuration file.
 
-### 网络访问
+### Network access
 
-插件没有分析统计、广告或远程日志上报。网络请求仅用于查询已配置数据源的额度或余额：
+The plugin includes no analytics, telemetry, ads, or remote logging. Network requests are sent solely to fetch quotas or balances for configured data sources:
 
-- DeepSeek：`api.deepseek.com`
-- 智谱 GLM / Z.ai：`open.bigmodel.cn`、`api.z.ai`
-- Kimi / Moonshot：`api.kimi.com`、`api.moonshot.cn`、`api.moonshot.ai`
-- Claude / Codex：`api.anthropic.com`、`chatgpt.com`
-- MiniMax：`www.minimaxi.com`、`www.minimax.cn`、`www.minimax.io`
-- GitHub Copilot：`api.github.com`
-- OpenCode Go：`opencode.ai`
-- Mistral：`api.mistral.ai`
-- 小米 MiMo：`api.xiaomimimo.com`、`token-plan-cn.xiaomimimo.com`、`token-plan-sgp.xiaomimimo.com`、`token-plan-ams.xiaomimimo.com`
-- Hugging Face：`huggingface.co`
-- Radius：`radius.pi.dev`
-- Vercel AI Gateway：`ai-gateway.vercel.sh`
-- 其他数据源：`openrouter.ai`、`api.siliconflow.cn`、`api.commandcode.ai`、`api.cline.bot`、`ollama.com`、`api.openkodo.dev`
-- Magpie 与 Antigravity：使用本机或用户配置中的对应网关地址
+- DeepSeek: `api.deepseek.com`
+- Zhipu GLM / Z.ai: `open.bigmodel.cn`, `api.z.ai`
+- Kimi / Moonshot: `api.kimi.com`, `api.moonshot.cn`, `api.moonshot.ai`
+- Claude / Codex: `api.anthropic.com`, `chatgpt.com`
+- MiniMax: `www.minimaxi.com`, `www.minimax.cn`, `www.minimax.io`
+- GitHub Copilot: `api.github.com`
+- OpenCode Go: `opencode.ai`
+- Mistral: `api.mistral.ai`
+- Xiaomi MiMo: `api.xiaomimimo.com`, `token-plan-cn.xiaomimimo.com`, `token-plan-sgp.xiaomimimo.com`, `token-plan-ams.xiaomimimo.com`
+- Hugging Face: `huggingface.co`
+- Radius: `radius.pi.dev`
+- Vercel AI Gateway: `ai-gateway.vercel.sh`
+- Other sources: `openrouter.ai`, `api.siliconflow.cn`, `api.commandcode.ai`, `api.cline.bot`, `ollama.com`, `api.openkodo.dev`
+- Magpie & Antigravity: Local or user-configured gateway endpoints
 
-凭据只发送给对应服务商或本地网关的额度接口，不会转发给无关第三方。停用插件会停止刷新并移除界面，但保留设置和凭据。
+Credentials are sent only to their corresponding provider or local gateway endpoint and are never forwarded to third parties. Disabling the plugin stops refreshes and removes its UI while preserving settings and credentials.
 
-## 卸载
+## Uninstall
 
 ```bash
 dsh plugin --profile desktop remove @paaa2stars/dsh-quota
 ```
 
-源码安装也可以使用仓库脚本：
+For source installations, you can also run the bundled script:
 
 ```bash
 bash scripts/uninstall.sh
-# 若同时删除配置文件：
+# Also remove the plugin config file:
 bash scripts/uninstall.sh --purge-config
 ```
 
-普通卸载保留 `$DSH_HOME/storages/quota.json` 和 DSH 凭据库中的独立凭据。`--purge-config` 只删除插件配置文件，不会删除其他数据源或 DSH 全局凭据。
+Standard uninstallation preserves `$DSH_HOME/storages/quota.json` and custom credentials in DSH's credential store. `--purge-config` removes only the plugin config file and never touches DSH global credentials or other sources.
 
-## 开发与测试
+## Development & Testing
 
-需要 Node.js >= 20，无第三方运行依赖：
+Requires Node.js >= 20 with zero third-party runtime dependencies:
 
 ```bash
 npm run build
@@ -128,10 +129,11 @@ npm run check
 npm pack --dry-run
 ```
 
-`npm run check` 会重新生成 `lib/`，执行语法检查和全部单元测试。发布资源包括中英文插件元数据、SVG 插件图标和 PNG 市场图标。
+`npm run check` rebuilds `lib/`, runs syntax checks on both bundles, and executes the full unit test suite.
 
-## 文档
+## Documentation
 
-- [更新日志](CHANGELOG.md)
-- [安全说明](SECURITY.md)
-- [发布与收录步骤](docs/PUBLISHING.md)
+- [中文文档 (README.zh-CN.md)](README.zh-CN.md)
+- [Changelog](CHANGELOG.md)
+- [Security Policy](SECURITY.md)
+- [Publishing Guide](docs/PUBLISHING.md)

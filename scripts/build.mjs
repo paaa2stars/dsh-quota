@@ -78,6 +78,7 @@ writeFileSync(join(LIB_DIR, 'index.js'), hostOut, 'utf8');
 
 // 2. Client bundle wrapped in DSH's `window.__ModuleLoader__.load`
 const CLIENT_MODULES = [
+  'src/client/i18n.js',
   'src/client/api.js',
   'src/client/styles.js',
   'src/client/rings.js',

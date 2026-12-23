@@ -309,9 +309,15 @@ const CSS_TEXT = `
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
   font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
+}
+
+.dsh-q-card-topbar-title > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dsh-q-card-topbar-actions {

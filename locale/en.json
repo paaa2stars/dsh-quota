@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Model quotas",
-    "description": "Shows subscription quotas, credits, and account balances in a floating panel, sidebar, or bottom bar. Open Settings → 模型额度 (Model quotas) to select data sources, items, and refresh intervals; quotas also refresh after an agent turn finishes. Available local CLI login files are read only to discover credentials, which are sent only to the corresponding provider or local gateway endpoint. Disabling the plugin stops refreshes and removes its views while preserving settings and credentials."
+    "description": "Shows subscription quotas, credits, and account balances in a floating panel, sidebar, or bottom bar. Open Settings → Model quotas to select data sources, items, and refresh intervals; quotas also refresh after an agent turn finishes. Available local CLI login files are read only to discover credentials, which are sent only to the corresponding provider or local gateway endpoint. Disabling the plugin stops refreshes and removes its views while preserving settings and credentials."
   }
 }

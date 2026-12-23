@@ -9,6 +9,7 @@ import {
   healthLevelOfWindow,
   ringColorOfLevel,
 } from './api.js';
+import { localizeHostMessage, localizeWindowText, t } from './i18n.js';
 
 export function RefreshIcon(React, spinning, size = 13) {
   return React.createElement(
@@ -264,7 +265,7 @@ export function RingGauge(React, { percent, level, size = 28, strokeWidth = 2.6,
  */
 export function windowSubText(win, nowMs, showRatio) {
   const resetLabel = formatResetLabel(win?.resetsAt, nowMs);
-  const ratio = String(win?.text || '').trim();
+  const ratio = localizeWindowText(win?.text);
   if (showRatio) return [ratio, resetLabel].filter(Boolean).join(' · ');
   return resetLabel || ratio;
 }
@@ -286,11 +287,12 @@ export function renderWindowChips(
       const level = healthLevelOfWindow(win);
       const fullLabel = displayWindowLabel(win);
       const resetLabel = formatResetLabel(win.resetsAt, nowMs);
+      const localizedText = localizeWindowText(win.text);
       const subText = windowSubText(win, nowMs, showRatio);
       const tooltip = [
         fullLabel,
         pct !== null ? `${pct}%` : '',
-        win.text || '',
+        localizedText,
         resetLabel,
       ]
         .filter(Boolean)
@@ -328,7 +330,7 @@ export function renderWindowChips(
               'div',
               { className: 'dsh-q-win-line1' },
               h('span', { className: 'dsh-q-win-tag' }, fullLabel),
-              h('span', { className: 'dsh-q-win-val' }, win.text || '—'),
+              h('span', { className: 'dsh-q-win-val' }, localizedText || '—'),
             ),
             resetLabel ? h('div', { className: 'dsh-q-win-line2' }, resetLabel) : null,
           ),
@@ -370,10 +372,10 @@ export function renderQuotaItemCard(
   const { item, sourceId, sourceBadge, sourceLabel, showBadge, displayName, isRefreshing } = entry;
   const titleText = displayName || item.groupLabel || item.shortLabel;
   const hasError = item.status === 'error' || Boolean(item.message) || entry.isStale;
-  const refreshTitle = `刷新数据源：${sourceBadge || sourceLabel || sourceId}`;
+  const refreshTitle = t('refreshSourceTitle', { name: sourceBadge || sourceLabel || sourceId });
   const errorText = entry.isStale
-    ? `刷新失败，显示上次数据：${entry.sourceMessage || '请稍后重试'}`
-    : item.message;
+    ? t('staleBanner', { reason: localizeHostMessage(entry.sourceMessage) || t('retryLater') })
+    : localizeHostMessage(item.message);
 
   return h(
     'div',
